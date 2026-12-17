@@ -1,6 +1,9 @@
 """Tests for multi-monitor screenshot coordinate resolution in capture-preview."""
 from __future__ import annotations
 
+import sys
+import pytest
+
 from mindboard.dispatch import (
     _macos_active_display_bounds,
     _macos_find_sparemonitor_window_bounds,
@@ -93,6 +96,7 @@ def test_primary_display_coords_unchanged() -> None:
     assert (rx, ry, rw, rh) == (400, 150, 800, 600)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS CoreGraphics/AppKit display query requires macOS")
 def test_live_macos_display_query_returns_valid_rects() -> None:
     displays = _macos_active_display_bounds()
     assert len(displays) >= 1

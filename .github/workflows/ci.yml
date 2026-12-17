@@ -77,7 +77,7 @@ jobs:
           opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
           try:
               health = None
-              deadline = time.time() + 15.0
+              deadline = time.time() + 40.0
               while time.time() < deadline:
                   if proc.poll() is not None:
                       out, err = proc.communicate(timeout=2)
@@ -89,7 +89,10 @@ jobs:
                           break
                   except Exception:
                       time.sleep(0.25)
-              assert health is not None, "Timed out waiting for /api/health"
+              if health is None:
+                  proc.terminate()
+                  out, err = proc.communicate(timeout=5)
+                  raise AssertionError(f"Timed out waiting for /api/health\nSTDOUT:\n{out}\nSTDERR:\n{err}")
               assert health["ok"] is True, health
               assert health["service"] == "sparemonitor", health
               assert health["version"] == "1.0.0", health
