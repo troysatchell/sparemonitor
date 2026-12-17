@@ -485,22 +485,61 @@ class BoardStore:
                             }
                         )
                 elif raw_path.parent.is_dir() and known_rels:
+                    known_basenames = {Path(kr).name.lower() for kr in known_rels[:12] if Path(kr).name}
+                    known_titles = {
+                        re.sub(r"[*_`#]+", "", str(b_item.get("full_title") or b_item.get("title") or "")).strip().lower()
+                        for b_item in (board.get("bubbles") or [])
+                        if b_item.get("doc_path")
+                    } - {""}
                     best_sib: Path | None = None
-                    best_hits = 0
+                    best_score = 0
                     try:
                         with os.scandir(raw_path.parent) as it:
                             for entry in it:
                                 if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
                                     continue
                                 sib_p = Path(entry.path).resolve()
-                                hits = sum(1 for kr in known_rels[:10] if (sib_p / kr).is_file())
-                                if hits > best_hits:
-                                    best_hits = hits
+                                exact_hits = sum(1 for kr in known_rels[:12] if (sib_p / kr).is_file())
+                                base_hits = 0
+                                h1_hits = 0
+                                if exact_hits < 2:
+                                    def _probe_sib(cur_d: Path, d_lvl: int) -> None:
+                                        nonlocal base_hits, h1_hits
+                                        try:
+                                            with os.scandir(cur_d) as sit:
+                                                for se in sit:
+                                                    if se.name.startswith(".") or se.name in ("node_modules", ".venv", "venv"):
+                                                        continue
+                                                    if se.is_dir(follow_symlinks=False) and d_lvl < 2:
+                                                        _probe_sib(Path(se.path), d_lvl + 1)
+                                                    elif se.name.lower().endswith(".md"):
+                                                        if se.name.lower() in known_basenames:
+                                                            base_hits += 1
+                                                        elif known_titles:
+                                                            try:
+                                                                with open(se.path, "r", encoding="utf-8", errors="replace") as fh:
+                                                                    for _ in range(20):
+                                                                        ln = fh.readline()
+                                                                        if not ln:
+                                                                            break
+                                                                        if ln.strip().startswith("# "):
+                                                                            h1_t = re.sub(r"[*_`#]+", "", ln.strip()[2:]).strip().lower()
+                                                                            if h1_t in known_titles:
+                                                                                h1_hits += 1
+                                                                            break
+                                                            except OSError:
+                                                                pass
+                                        except OSError:
+                                            return
+                                    _probe_sib(sib_p, 0)
+                                score = (exact_hits * 3) + (base_hits * 2) + (h1_hits * 2)
+                                if score > best_score:
+                                    best_score = score
                                     best_sib = sib_p
                     except OSError:
                         pass
-                    min_hits = 1 if len(known_rels) == 1 else 2
-                    if best_sib is not None and best_hits >= min_hits:
+                    min_score = 2 if len(known_rels) == 1 else 3
+                    if best_sib is not None and best_score >= min_score:
                         safe_ok, _ = is_safe_workspace_root(best_sib)
                         if safe_ok:
                             old_ws = ws_raw

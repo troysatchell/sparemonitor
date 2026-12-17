@@ -429,12 +429,21 @@ def _collect_all_allowed_roots(store: BoardStore, live_cache: dict[str, Any]) ->
                 allowed.add(str(Path(str(r)).expanduser().resolve()))
             except Exception:
                 pass
-    # Also include active chat artifact folders so newly landed reports/images load immediately
-    for sess in discover_recent_chats(limit=18):
-        if sess.source == "antigravity":
-            cdir = sess.path.parent.parent.parent
-            if cdir.is_dir():
-                allowed.add(str(cdir.resolve()))
+    # Also include active chat artifact folders when live context is enabled (5s TTL cache avoids full transcript re-scans per asset request)
+    if live_cache.get("_enable_live_context", True):
+        now_m = time.monotonic()
+        cached_brain = live_cache.get("_brain_conv_roots")
+        if isinstance(cached_brain, tuple) and len(cached_brain) == 2 and (now_m - float(cached_brain[0])) < 5.0:
+            allowed.update(cached_brain[1])
+        else:
+            brain_dirs: set[str] = set()
+            for sess in discover_recent_chats(limit=12):
+                if sess.source == "antigravity":
+                    cdir = sess.path.parent.parent.parent
+                    if cdir.is_dir():
+                        brain_dirs.add(str(cdir.resolve()))
+            live_cache["_brain_conv_roots"] = (now_m, brain_dirs)
+            allowed.update(brain_dirs)
     return allowed
 
 
@@ -2085,6 +2094,7 @@ def make_server(
     auth_token = secrets.token_urlsafe(32)
     session_cookie_val = hmac.new(auth_token.encode("utf-8"), b"sm-loopback-session", hashlib.sha256).hexdigest()
     live_cache: _RevisionCache = _RevisionCache()
+    live_cache["_enable_live_context"] = bool(enable_live_context)
     ai_refresh_lock = threading.Lock()
     ai_ready_cond = threading.Condition()
     ai_ready_pending = False
@@ -3074,19 +3084,38 @@ def make_server(
                     self._send_json({"error": "invalid preview-file path"}, 400)
                     return
                 repo_key, rel_part = rest.split("/", 1)
+                rel_clean = rel_part.lstrip("/")
                 allowed_list = _collect_all_allowed_roots(store, live_cache)
+                matching_roots: list[Path] = []
+                # Prioritize explicitly configured board workspaces before ambient discovered repos
+                for b_cfg in store.list_boards():
+                    ws_cfg = str(b_cfg.get("workspace_root") or "").strip()
+                    if ws_cfg:
+                        try:
+                            rp_cfg = Path(ws_cfg).resolve()
+                            if rp_cfg.name == repo_key and rp_cfg not in matching_roots:
+                                matching_roots.append(rp_cfg)
+                        except OSError:
+                            pass
+                for r in sorted(allowed_list):
+                    try:
+                        rp = Path(r).resolve()
+                        if rp.name == repo_key and rp not in matching_roots:
+                            matching_roots.append(rp)
+                    except OSError:
+                        pass
                 owner_root: Path | None = None
-                for r in allowed_list:
-                    rp = Path(r).resolve()
-                    if rp.name == repo_key:
-                        owner_root = rp
+                for cand_root in matching_roots:
+                    if (cand_root / rel_clean).is_file():
+                        owner_root = cand_root
                         break
+                if owner_root is None and matching_roots:
+                    owner_root = matching_roots[0]
                 if not owner_root:
                     owner_root = _resolve_agy_brain_conv_dir(repo_key)
                 if not owner_root:
                     self._send_json({"error": f"workspace not found: {repo_key}"}, 404)
                     return
-                rel_clean = rel_part.lstrip("/")
                 is_agy_upload_rel = (
                     owner_root.is_relative_to(_AGY_BRAIN_ROOT)
                     and Path(rel_clean).parts[:1] == (".user_uploaded",)
@@ -3111,6 +3140,7 @@ def make_server(
                         pass
                 if not target:
                     self.send_response(404)
+                    self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
                 if _is_sensitive_served_file(target, owner_root):
@@ -3775,7 +3805,7 @@ def make_server(
                 except OSError:
                     pass
             else:
-                clean_rel = "." if rel in (".", "./") else rel.lstrip("./")
+                clean_rel = "." if rel in (".", "./") else rel.removeprefix("./").lstrip("/")
                 roots_order: list[Path] = []
                 if req_root:
                     try:
