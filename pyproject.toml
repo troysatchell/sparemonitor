@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mindboard"
+version = "1.0.0"
+description = "SpareMonitor — open-source real-time spatial workspace and second-screen command center over living docs, AI chats, and a built-in browser."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: MacOS X",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Operating System :: MacOS :: MacOS X",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://sparemonitor.com"
+Repository = "https://github.com/troysatchell/sparemonitor"
+Issues = "https://github.com/troysatchell/sparemonitor/issues"
+Security = "https://github.com/troysatchell/sparemonitor/blob/main/SECURITY.md"
+
+[project.scripts]
+mindboard = "mindboard.cli:main"
+sparemonitor = "mindboard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["mindboard*"]
+
+[tool.setuptools.package-data]
+mindboard = ["*.json", "*.js", "*.css", "*.html"]
+
+[tool.setuptools.data-files]
+"share/sparemonitor/web" = ["web/index.html", "web/styles.css", "web/app.js"]
+"share/sparemonitor/web/fonts" = [
+  "web/fonts/inter-latin-400.woff2",
+  "web/fonts/inter-latin-500.woff2",
+  "web/fonts/inter-latin-600.woff2",
+  "web/fonts/inter-latin-700.woff2",
+  "web/fonts/inter-latin-800.woff2",
+  "web/fonts/inter-latin-900.woff2",
+]
+"share/sparemonitor/web/logos" = [
+  "web/logos/antigravity.png",
+  "web/logos/claude.png",
+  "web/logos/cursor.png",
+  "web/logos/devin.png",
+  "web/logos/vscode.png",
+]
+"share/sparemonitor/scripts" = ["scripts/claude_mindboard_hook.py"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

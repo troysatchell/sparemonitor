@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test & Security Gates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install test runner
+        run: python3 -m pip install --upgrade pip pytest
+
+      - name: Syntax check Python backend
+        run: python3 -m py_compile mindboard/*.py
+
+      - name: Syntax check frontend JavaScript
+        run: node --check web/app.js
+
+      - name: Run full pytest suite (including G1 security gates)
+        run: pytest -q
+
+      - name: Clean-HOME server boot & health smoke test
+        env:
+          SPAREMONITOR_DATA_DIR: /tmp/ci-sm-clean
+        run: |
+          rm -rf /tmp/ci-sm-clean /tmp/ci-sm-home
+          mkdir -p /tmp/ci-sm-clean /tmp/ci-sm-home
+          python3 - <<'PY'
+          import json
+          import os
+          import stat
+          import subprocess
+          import sys
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          data_dir = Path("/tmp/ci-sm-clean")
+          home_dir = Path("/tmp/ci-sm-home")
+          env = dict(os.environ)
+          env["HOME"] = str(home_dir)
+          env["SPAREMONITOR_DATA_DIR"] = str(data_dir)
+          env["SPAREMONITOR_BUG_ENDPOINT"] = ""
+
+          port = 18844
+          proc = subprocess.Popen(
+              [sys.executable, "-m", "mindboard.cli", "serve", "--host", "127.0.0.1", "--port", str(port)],
+              env=env,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          try:
+              health = None
+              deadline = time.time() + 15.0
+              while time.time() < deadline:
+                  if proc.poll() is not None:
+                      out, err = proc.communicate(timeout=2)
+                      raise RuntimeError(f"Server exited early ({proc.returncode}):\nSTDOUT:\n{out}\nSTDERR:\n{err}")
+                  try:
+                      with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=2.0) as resp:
+                          assert resp.status == 200
+                          health = json.loads(resp.read().decode("utf-8"))
+                          break
+                  except Exception:
+                      time.sleep(0.25)
+              assert health is not None, "Timed out waiting for /api/health"
+              assert health["ok"] is True, health
+              assert health["service"] == "sparemonitor", health
+              assert health["version"] == "1.0.0", health
+
+              token_file = data_dir / "server.token"
+              assert token_file.is_file(), "Expected server.token in SPAREMONITOR_DATA_DIR"
+              mode = stat.S_IMODE(token_file.stat().st_mode)
+              assert mode == 0o600, f"Expected 0600 perms on server.token, got {oct(mode)}"
+              token = token_file.read_text(encoding="utf-8").strip()
+              assert len(token) >= 32
+
+              with opener.open(f"http://127.0.0.1:{port}/", timeout=3.0) as resp:
+                  assert resp.status == 200
+                  html = resp.read().decode("utf-8", errors="replace")
+              assert f'window.__SM_TOKEN__="{token}";' in html
+              print("Clean-HOME smoke test passed:", health)
+          finally:
+              proc.terminate()
+              try:
+                  proc.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  proc.kill()
+                  proc.wait(timeout=3)
+          PY

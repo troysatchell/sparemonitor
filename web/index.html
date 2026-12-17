@@ -1,0 +1,2060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SpareMonitor · live spatial workspace</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cdefs%3E%3CclipPath id='sm-fch'%3E%3Cpath d='M31.4 45.2L33.6 37.5C34.5 34.5 35.9 32.2 37.67 30.64C44.76 23.76 52.39 17.36 60.88 12.27C66.96 8.74 73.63 5.51 80.80 5.38C85.20 4.73 88.70 10.16 85.48 13.59C78.22 22.88 69.30 30.79 59.56 37.39C49.98 43.83 39.54 49.08 28.46 52.35L27.98 50.72C38.89 47.50 49.18 42.32 58.61 35.98C68.20 29.48 76.99 21.70 84.14 12.55C86.48 10.14 83.82 6.54 80.80 7.08C73.94 7.22 67.57 10.36 61.75 13.73C53.38 18.75 45.85 25.07 38.86 31.86L35.6 42.2L31.4 45.2Z'/%3E%3C/clipPath%3E%3Cfilter id='sm-fooze' x='0' y='0' width='92' height='60' filterUnits='userSpaceOnUse'%3E%3CfeGaussianBlur stdDeviation='0.38'/%3E%3C/filter%3E%3Cmask id='sm-fslit' maskUnits='userSpaceOnUse' x='0' y='0' width='92' height='60'%3E%3Crect width='92' height='60' fill='%23FFFFFF'/%3E%3Cpath d='M50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55L70.5 19.0C64.6 21.1 57.6 24.9 50.5 29.2Z' fill='%23000000'/%3E%3C/mask%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='%23141519'/%3E%3Cg transform='translate(-1.0 2.0) scale(0.70 1.06)'%3E%3Cg clip-path='url(%23sm-fch)'%3E%3Cpath d='M32.4 41.8L33.2 37.2C34.1 34.2 35.4 31.8 37.23 30.19C44.36 23.28 52.03 16.84 60.56 11.73C66.74 8.14 73.52 4.87 80.80 4.75C85.70 4.07 89.52 10.17 85.98 13.97C78.68 23.32 69.70 31.28 59.91 37.91C50.28 44.39 39.78 49.67 28.63 52.96L28.63 52.96C39.70 49.50 50.11 44.09 59.64 37.51C69.29 30.79 78.11 22.78 85.40 13.53C88.57 10.16 85.12 4.84 80.80 5.48C73.65 5.61 67.00 8.84 60.94 12.36C52.44 17.41 44.91 23.94 37.88 30.85C36.3 33.2 35.0 35.4 33.9 38.4L32.4 41.8Z' fill='%23FFFFFF' opacity='0.65' filter='url(%23sm-fooze)'/%3E%3C/g%3E%3Cpath d='M8 50L15.5 21H25.2L30.8 27.9C32.5 30.0 34.4 31.0 36.78 29.72C43.98 22.83 51.81 16.54 60.37 11.41C66.60 7.79 73.45 4.50 80.80 4.38C86.00 3.68 90.00 10.17 86.28 14.20C78.96 23.59 69.85 31.45 59.95 37.97C50.24 44.29 39.67 49.38 28.47 52.41L28.45 52.34C39.53 49.06 49.97 43.81 59.55 37.38C69.28 30.78 78.20 22.87 85.46 13.58C88.67 10.16 85.18 4.75 80.80 5.40C73.64 5.53 66.97 8.76 60.89 12.29C52.40 17.37 44.77 23.78 37.68 30.65C35.9 32.2 34.5 34.5 33.6 37.5L31.4 45.2C24.2 50.2 16.5 52.5 8 50ZM22.8 30.2L19.5 43.2C23.4 42.2 27.6 39.8 31.2 36.8L22.8 30.2Z' fill-rule='evenodd' fill='%23FFFFFF'/%3E%3Cpath d='M28 50.8C48.5 44.8 70.5 30.2 84.2 12.6C86.2 10.0 84.8 7.0 80.8 7.0C70.2 7.0 54.5 16.5 38.8 31.8L35.6 42.2C43.5 34.5 50.5 29.2 50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55C65.0 28.6 50.4 41.0 28 50.8Z' fill='%23DF2B20'/%3E%3Cg mask='url(%23sm-fslit)'%3E%3Cpath d='M36.5 43.8C50.2 37.2 63.4 27.4 71.4 18.2C72.6 16.8 71.6 15.2 69.2 15.6C62.0 16.8 50.5 23.8 39.8 34.2L36.5 43.8Z' fill='%23F45B49'/%3E%3Cpath d='M41.8 39.2C50.8 34.4 59.2 28.0 64.4 22.0C65.1 21.1 64.4 20.1 62.8 20.5C57.8 21.6 50.2 26.2 43.4 33.0L41.8 39.2Z' fill='%23FDBA74'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />
+<link rel="preload" href="/fonts/inter-latin-400.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="/fonts/inter-latin-600.woff2" as="font" type="font/woff2" crossorigin />
+<script>
+(function(){try{var t=localStorage.getItem('mindboard_theme')||'dark';var d=(t!=='light');var r=document.documentElement;r.setAttribute('data-theme',d?'dark':'light');r.style.backgroundColor=d?'#191919':'#fafaf7';r.style.colorScheme=d?'dark':'light';var m=new URLSearchParams(location.search).get('detached');if(m==='browser'||m==='threads'||m==='calendar'){r.classList.add('detached-mode','detached-'+m);window.__mindboardDetachedMode=m;}}catch(_){}})();
+</script>
+<style>
+html[data-theme="dark"],html[data-theme="dark"] body{background:#191919;color:#ebebeb;}
+html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:#0a0b10;}
+</style>
+<link rel="stylesheet" href="/styles.css?v=59" />
+</head>
+<body>
+
+<div class="topbar">
+  <div class="pill-bar brand-pill" id="brand-pill">
+    <button type="button" class="brand" id="brand-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="brand-menu" title="Switch board">
+      <svg class="brand-mark" viewBox="6 4 84 79" width="28" height="26" fill="none" aria-hidden="true">
+        <defs>
+          <clipPath id="sm-app-ch">
+            <path d="M31.4 45.2L33.6 37.5C34.5 34.5 35.9 32.2 37.67 30.64C44.76 23.76 52.39 17.36 60.88 12.27C66.96 8.74 73.63 5.51 80.80 5.38C85.20 4.73 88.70 10.16 85.48 13.59C78.22 22.88 69.30 30.79 59.56 37.39C49.98 43.83 39.54 49.08 28.46 52.35L27.98 50.72C38.89 47.50 49.18 42.32 58.61 35.98C68.20 29.48 76.99 21.70 84.14 12.55C86.48 10.14 83.82 6.54 80.80 7.08C73.94 7.22 67.57 10.36 61.75 13.73C53.38 18.75 45.85 25.07 38.86 31.86L35.6 42.2L31.4 45.2Z"/>
+          </clipPath>
+          <filter id="sm-app-ooze" x="0" y="0" width="92" height="60" filterUnits="userSpaceOnUse">
+            <feGaussianBlur stdDeviation="0.38"/>
+          </filter>
+          <mask id="sm-app-slit" maskUnits="userSpaceOnUse" x="0" y="0" width="92" height="60">
+            <rect width="92" height="60" fill="#FFFFFF"/>
+            <path d="M50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55L70.5 19.0C64.6 21.1 57.6 24.9 50.5 29.2Z" fill="#000000"/>
+          </mask>
+        </defs>
+        <g transform="scale(1 1.5167)">
+          <g clip-path="url(#sm-app-ch)">
+            <path d="M32.4 41.8L33.2 37.2C34.1 34.2 35.4 31.8 37.23 30.19C44.36 23.28 52.03 16.84 60.56 11.73C66.74 8.14 73.52 4.87 80.80 4.75C85.70 4.07 89.52 10.17 85.98 13.97C78.68 23.32 69.70 31.28 59.91 37.91C50.28 44.39 39.78 49.67 28.63 52.96L28.63 52.96C39.70 49.50 50.11 44.09 59.64 37.51C69.29 30.79 78.11 22.78 85.40 13.53C88.57 10.16 85.12 4.84 80.80 5.48C73.65 5.61 67.00 8.84 60.94 12.36C52.44 17.41 44.91 23.94 37.88 30.85C36.3 33.2 35.0 35.4 33.9 38.4L32.4 41.8Z" fill="var(--brand-wing-ink)" opacity="0.65" filter="url(#sm-app-ooze)"/>
+          </g>
+          <path d="M8 50L15.5 21H25.2L30.8 27.9C32.5 30.0 34.4 31.0 36.78 29.72C43.98 22.83 51.81 16.54 60.37 11.41C66.60 7.79 73.45 4.50 80.80 4.38C86.00 3.68 90.00 10.17 86.28 14.20C78.96 23.59 69.85 31.45 59.95 37.97C50.24 44.29 39.67 49.38 28.47 52.41L28.45 52.34C39.53 49.06 49.97 43.81 59.55 37.38C69.28 30.78 78.20 22.87 85.46 13.58C88.67 10.16 85.18 4.75 80.80 5.40C73.64 5.53 66.97 8.76 60.89 12.29C52.40 17.37 44.77 23.78 37.68 30.65C35.9 32.2 34.5 34.5 33.6 37.5L31.4 45.2C24.2 50.2 16.5 52.5 8 50ZM22.8 30.2L19.5 43.2C23.4 42.2 27.6 39.8 31.2 36.8L22.8 30.2Z" fill-rule="evenodd" fill="var(--brand-wing-ink)"/>
+          <path d="M28 50.8C48.5 44.8 70.5 30.2 84.2 12.6C86.2 10.0 84.8 7.0 80.8 7.0C70.2 7.0 54.5 16.5 38.8 31.8L35.6 42.2C43.5 34.5 50.5 29.2 50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55C65.0 28.6 50.4 41.0 28 50.8Z" fill="#DF2B20"/>
+          <g mask="url(#sm-app-slit)">
+            <path d="M36.5 43.8C50.2 37.2 63.4 27.4 71.4 18.2C72.6 16.8 71.6 15.2 69.2 15.6C62.0 16.8 50.5 23.8 39.8 34.2L36.5 43.8Z" fill="#F45B49"/>
+            <path d="M41.8 39.2C50.8 34.4 59.2 28.0 64.4 22.0C65.1 21.1 64.4 20.1 62.8 20.5C57.8 21.6 50.2 26.2 43.4 33.0L41.8 39.2Z" fill="#FDBA74"/>
+          </g>
+        </g>
+      </svg>
+      <span class="brand-title">sparemonitor</span>
+      <span class="live-dot" id="sse-dot" aria-hidden="true"></span>
+      <svg class="brand-chevron" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+    </button>
+    <div class="brand-menu" id="brand-menu" role="menu" aria-label="Boards">
+      <div class="brand-menu-label">boards</div>
+      <div class="brand-menu-list" id="brand-board-list"></div>
+      <div class="brand-menu-sep"></div>
+      <button type="button" class="brand-menu-item brand-menu-new" id="btn-new-board" role="menuitem">+ new board</button>
+    </div>
+    <select class="board-select" id="board-select" hidden aria-hidden="true" tabindex="-1"></select>
+    <span id="sse-text" hidden>live</span>
+  </div>
+
+  <div class="pill-bar tool-pill" id="tool-pill">
+   <div class="tool-pill-scroll" id="tool-pill-scroll">
+    <button class="tool-btn sticky-top-btn" id="btn-new-sticky" title="Drop a zoom-scaled sticky note (S or double-click canvas)">+ note</button>
+    <button class="tool-btn" id="btn-sync-docs" data-toolbar-yield="center" title="Scan workspace and pop important .md files">sync mds</button>
+    <div class="layout-switch" id="topbar-layout-switch" data-toolbar-yield="center" role="group" aria-label="Circle formation">
+      <button type="button" class="layout-switch-btn active" data-layout-mode="spiderweb" title="Loose Spider Web — Repo centered with alternating one-on/one-off hanging silk links">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>
+          <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" opacity="0.65"/>
+          <polygon points="8,3.6 11.1,4.9 12.4,8 11.1,11.1 8,12.4 4.9,11.1 3.6,8 4.9,4.9"/>
+        </svg>
+        <span>web</span>
+      </button>
+      <button type="button" class="layout-switch-btn" data-layout-mode="fractal" title="Fractal Tree — Repo centered with symmetrical branching limbs &amp; dangling twigs">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8.2" r="1.6" fill="currentColor" stroke="none"/>
+          <path d="M8 6.6V3.2M8 4.5L5.2 2.4M8 4.5l2.8-2.1M6.6 8.8L3.4 10.6M3.4 10.6L2 13.2M3.4 10.6l2.4 2.4M9.4 8.8l3.2 1.8M12.6 10.6L14 13.2M12.6 10.6l-2.4 2.4"/>
+        </svg>
+        <span>fractal</span>
+      </button>
+    </div>
+    <div class="toolbar-notif-slot" id="toolbar-notif-slot">
+      <aside id="cold-chat-popup" class="cold-chat-popup" role="button" tabindex="-1" aria-live="polite" aria-hidden="true" aria-label="Ready and cooling chats notification — click to open"></aside>
+      <div id="toolbar-toast" class="toolbar-toast" role="status" aria-live="polite" aria-hidden="true"></div>
+    </div>
+    <button class="tool-btn" id="btn-recluster" data-toolbar-yield="center" title="Re-align spatial formation">tidy</button>
+    <button class="tool-btn" id="btn-fit" data-toolbar-yield="center" title="Fit all bubbles (F)">fit</button>
+    <button class="tool-btn voice-pill" id="btn-voice" data-toolbar-yield="compact" title="Voice command (click or hold ⌥V / ⌃⌥Space)"><span class="voice-dot" id="voice-dot"></span><span id="voice-btn-label">voice</span></button>
+    <button class="tool-btn" id="btn-sound" data-toolbar-yield="compact" title="Toggle sound · Right-click or ⌥-click to open Sound Lab">sound</button>
+    <button class="tool-btn settings-gear-btn" id="btn-settings" title="Settings &amp; Theme Studio" aria-label="Settings &amp; Theme Studio">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    </button>
+    <button type="button" class="tool-btn coffee-top-btn" id="btn-buy-coffee" title="Buy Troy a Coffee" aria-label="Buy Troy a Coffee">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 8h1.5a3 3 0 0 1 0 6H17" />
+        <path d="M5 8h12v7a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V8z" />
+        <path d="M8 2.5v2M11 2v2.5M14 2.5v2" />
+      </svg>
+    </button>
+   </div>
+    <div class="tool-pill-grip" id="tool-pill-grip" role="separator" aria-orientation="vertical" aria-label="Drag to resize toolbar" title="Drag to resize · double-click to reset"></div>
+  </div>
+</div>
+
+<!-- Standalone Browser Chip — anchored immediately to the left of the Right Pane -->
+<div class="browser-chip-dock" id="browser-chip-dock">
+  <button class="tool-btn web-pill" id="btn-web-browser" title="Browser (⌘B) — Web, Localhost &amp; Phone Frame" aria-label="Browser (⌘B)">
+    <svg class="web-pill-globe" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+      <path d="M2 12h20"/>
+    </svg>
+  </button>
+</div>
+
+<!-- Dedicated Tabbed Settings Window (Theme Studio + Sound Lab + Canvas & Motion + Workspace + AI & Voice) -->
+<div id="settings-popover" class="settings-modal tab-theme" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true">
+  <div class="settings-resizer" id="settings-resizer" title="Drag edge to resize (double-click to auto-fill)"></div>
+  <div class="settings-modal-head" id="frost-panel-drag" title="Drag to move (double-click to re-dock)">
+    <div class="settings-head-left">
+      <span class="settings-modal-title">Settings</span>
+      <div class="mode-switch settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" class="mode-btn active" id="tab-settings-theme" data-settings-tab="theme" role="tab" aria-selected="true" aria-controls="settings-pane-theme">Theme Studio</button>
+        <button type="button" class="mode-btn" id="tab-settings-sound" data-settings-tab="sound" role="tab" aria-selected="false" aria-controls="settings-pane-sound">Sound Lab</button>
+        <button type="button" class="mode-btn" id="tab-settings-motion" data-settings-tab="motion" role="tab" aria-selected="false" aria-controls="settings-pane-motion">Canvas &amp; Motion</button>
+        <button type="button" class="mode-btn" id="tab-settings-general" data-settings-tab="general" role="tab" aria-selected="false" aria-controls="settings-pane-general">Workspace</button>
+        <button type="button" class="mode-btn" id="tab-settings-ai" data-settings-tab="ai" role="tab" aria-selected="false" aria-controls="settings-pane-ai">AI &amp; Voice</button>
+      </div>
+    </div>
+    <div class="frost-panel-head-actions">
+      <button type="button" class="mini-btn studio-only-btn" id="btn-studio-compact" title="Collapse preview to inspect full board">Compact</button>
+      <button type="button" class="mini-btn studio-only-btn" id="btn-frost-reset" title="Reset active mode to locked studio defaults">Reset</button>
+      <button type="button" class="mini-btn" id="btn-close-settings" title="Close (Esc)" aria-label="Close settings">×</button>
+    </div>
+  </div>
+
+  <!-- Tab 2: Canvas & Motion Settings -->
+  <div id="settings-pane-motion" class="settings-pane" role="tabpanel" aria-labelledby="tab-settings-motion">
+    <div class="settings-general-grid">
+      <div class="settings-row settings-span-2">
+        <div class="settings-label">
+          <strong>Reduce Motion (Low Power)</strong>
+          <span>Turns off drift physics, pulses &amp; bounce for lighter CPU/GPU use</span>
+        </div>
+        <button type="button" class="mini-btn" id="btn-pref-reduce-motion">Off</button>
+      </div>
+      <div class="settings-row settings-row-col">
+        <div class="settings-label">
+          <strong>Circle Formation</strong>
+          <span>How bubbles anchor around each repo — symmetrical Spider Web, branching Fractal Tree, or free Organic drift</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn active" data-layout-mode="spiderweb">Spider Web</button>
+          <button type="button" class="mode-btn" data-layout-mode="fractal">Fractal Tree</button>
+          <button type="button" class="mode-btn" data-layout-mode="organic">Organic</button>
+        </div>
+      </div>
+      <div class="settings-row settings-row-col">
+        <div class="settings-label">
+          <strong>Canvas Motion</strong>
+          <span>Settled rests cleanly with zero tug-of-war; full bounce wakes when you touch or flick</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn active" data-canvas-motion="settled">Settled</button>
+          <button type="button" class="mode-btn" data-canvas-motion="living">Living Drift</button>
+          <button type="button" class="mode-btn" data-canvas-motion="still">Still</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Edge Tension</strong>
+          <span>Relaxed clean arcs vs. bowed elastic strings</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn active" data-edge-style="relaxed">Relaxed</button>
+          <button type="button" class="mode-btn" data-edge-style="elastic">Elastic</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Heartbeat &amp; Glow</strong>
+          <span>Calm active-only pulse vs. neighbor ripples</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn active" data-focus-pulse="active">Active</button>
+          <button type="button" class="mode-btn" data-focus-pulse="all">All</button>
+          <button type="button" class="mode-btn" data-focus-pulse="none">Off</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Keep Bubbles Clear of Panes</strong>
+          <span>Never hide bubbles behind side or browser panels</span>
+        </div>
+        <button type="button" class="mini-btn active" id="btn-pref-clear-panes">On</button>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Tactile &amp; Prompt Sound</strong>
+          <span>Glass pops on flicks + symmetric glass sent notification</span>
+        </div>
+        <div class="settings-inline-actions">
+          <button type="button" class="mini-btn" id="btn-open-sound-lab" title="Tune prompt-sent notification in Sound Lab">Sound Lab</button>
+          <button type="button" class="mini-btn" id="btn-pref-sound">On</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: Workspace & Calendar Settings -->
+  <div id="settings-pane-general" class="settings-pane" role="tabpanel" aria-labelledby="tab-settings-general">
+    <div class="settings-general-grid">
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Main Side Panel</strong>
+          <span>Mirror layout for left-handed comfort</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn" id="btn-side-left">Left</button>
+          <button type="button" class="mode-btn active" id="btn-side-right">Right</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Toolbar Size</strong>
+          <span>Scale the top bar, Browser pill &amp; right-pane header together</span>
+        </div>
+        <div class="toolbar-size-ctrl">
+          <input type="range" class="toolbar-size-slider" id="slider-toolbar-scale" min="85" max="125" step="5" value="100" aria-label="Toolbar size percentage" />
+          <span class="toolbar-size-val" id="val-toolbar-scale" title="Double-click to reset to 100%">100%</span>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Wide 3-Col Topic Tree</strong>
+          <span>Default docs into wide 3-column tree</span>
+        </div>
+        <button type="button" class="mini-btn" id="btn-pref-wide-tree">Off</button>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Auto-Refresh Local Preview</strong>
+          <span>Reload localhost app when files change</span>
+        </div>
+        <button type="button" class="mini-btn" id="btn-pref-auto">On</button>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Morning Overnight Report</strong>
+          <span id="pref-brief-desc">Auto-open once each morning at 9:00 AM</span>
+        </div>
+        <div class="settings-brief-ctrl">
+          <input type="time" class="settings-time-input" id="input-pref-brief-time" value="09:00" aria-label="Morning overnight report time" />
+          <button type="button" class="mini-btn active" id="btn-pref-brief">On</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Bottom-Left Calendar Dock</strong>
+          <span>Your personal calendar — add or delete your own dates</span>
+        </div>
+        <button type="button" class="mini-btn active" id="btn-pref-cal">On</button>
+      </div>
+      <div class="settings-row">
+        <div class="settings-label">
+          <strong>Antigravity: Clear Unread Dots</strong>
+          <span>Mark cleared chats read in Antigravity automatically</span>
+        </div>
+        <button type="button" class="mini-btn active" id="btn-pref-sync-agy-read">On</button>
+      </div>
+      <div class="settings-row settings-span-2" id="settings-onboarding-section">
+        <div class="settings-label">
+          <strong>Setup &amp; Permissions Guide</strong>
+          <span id="settings-onboarding-summary">Review what SpareMonitor reads locally, manage macOS permissions, and wire coding agents</span>
+        </div>
+        <div class="settings-inline-actions">
+          <button type="button" class="mini-btn" id="btn-settings-open-onboarding">Open Guide…</button>
+        </div>
+      </div>
+      <div class="settings-row settings-row-col settings-span-2" id="settings-agent-connect-section">
+        <div class="settings-label">
+          <strong>Connect Coding Agents</strong>
+          <span>Wire SpareMonitor CLI, MCP browser tools, and hooks into Claude Code, Antigravity, Cursor, Codex, Devin, and VS Code</span>
+        </div>
+        <div class="agent-connect-list" id="settings-agent-connect-list"></div>
+        <div class="first-run-actions">
+          <button type="button" class="is-primary" id="btn-settings-connect-agents">Connect All Detected</button>
+          <button type="button" id="btn-settings-refresh-agents">Refresh Status</button>
+          <span class="agent-connect-status" id="settings-agent-connect-feedback" role="status" aria-live="polite" style="display:none;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 4: Hot-Swappable BYOK AI & Voice Providers -->
+  <div id="settings-pane-ai" class="settings-pane" role="tabpanel" aria-labelledby="tab-settings-ai">
+    <div class="ai-cfg-shell">
+      <div class="ai-cfg-section">
+        <div class="ai-cfg-sec-head">
+          <div>
+            <strong>Feature Routing</strong>
+            <span>Hot-swap which AI brain handles each feature — changes apply immediately with zero restart</span>
+          </div>
+          <span class="ai-cfg-vault-pill" title="Keys stay strictly local with 0600 permissions">Local Vault · 0600</span>
+        </div>
+        <div class="ai-route-grid">
+          <div class="ai-route-row">
+            <div class="ai-route-meta">
+              <strong>Next Prompt Picks</strong>
+              <span class="ai-route-active" id="ai-resolved-next_prompt_picks">Active: detecting…</span>
+            </div>
+            <div class="ai-route-controls">
+              <select class="ai-input ai-select" id="ai-route-prov-next_prompt_picks" aria-label="Next Prompt Picks provider">
+                <option value="auto">Auto (Smartest)</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="custom">Custom / OpenRouter</option>
+                <option value="ollama">Ollama (Local $0)</option>
+              </select>
+              <input type="text" class="ai-input ai-model-ov" id="ai-route-model-next_prompt_picks" placeholder="Default model" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+          <div class="ai-route-row">
+            <div class="ai-route-meta">
+              <strong>Summaries &amp; Briefs</strong>
+              <span class="ai-route-active" id="ai-resolved-summaries">Active: detecting…</span>
+            </div>
+            <div class="ai-route-controls">
+              <select class="ai-input ai-select" id="ai-route-prov-summaries" aria-label="Summaries provider">
+                <option value="auto">Auto (Local $0 First)</option>
+                <option value="ollama">Ollama (Local $0)</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="custom">Custom / OpenRouter</option>
+              </select>
+              <input type="text" class="ai-input ai-model-ov" id="ai-route-model-summaries" placeholder="Default model" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+          <div class="ai-route-row">
+            <div class="ai-route-meta">
+              <strong>Enhance &amp; Context Prompt</strong>
+              <span class="ai-route-active" id="ai-resolved-enhance_prompt">Active: detecting…</span>
+            </div>
+            <div class="ai-route-controls">
+              <select class="ai-input ai-select" id="ai-route-prov-enhance_prompt" aria-label="Enhance Prompt provider">
+                <option value="auto">Auto (Local $0 First)</option>
+                <option value="ollama">Ollama (Local $0)</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="custom">Custom / OpenRouter</option>
+              </select>
+              <input type="text" class="ai-input ai-model-ov" id="ai-route-model-enhance_prompt" placeholder="Default model" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ai-cfg-section">
+        <div class="ai-cfg-sec-head">
+          <div>
+            <strong>Bring Your Own Keys (LLM Providers)</strong>
+            <span>Paste your own API keys or point to any OpenAI-compatible server — keys override .env locally</span>
+          </div>
+        </div>
+        <div class="ai-prov-grid">
+          <div class="ai-prov-card" data-ai-prov="ollama">
+            <div class="ai-prov-head">
+              <div><strong>Ollama (Local $0)</strong><span class="ai-prov-badge" id="ai-badge-ollama">Checking…</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" data-ai-test="ollama">Test</button>
+                <button type="button" class="mini-btn active" id="ai-en-ollama">On</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <input type="text" class="ai-input" id="ai-ollama-url" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
+              <input type="text" class="ai-input" id="ai-ollama-model" list="ai-ollama-models-list" placeholder="Auto-detect (e.g. qwen3:8b)" autocomplete="off" spellcheck="false" />
+              <datalist id="ai-ollama-models-list"></datalist>
+            </div>
+            <div class="ai-test-result" id="ai-test-res-ollama"></div>
+          </div>
+
+          <div class="ai-prov-card" data-ai-prov="anthropic">
+            <div class="ai-prov-head">
+              <div><strong>Anthropic (Claude)</strong><span class="ai-prov-badge" id="ai-badge-anthropic">Not set</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" data-ai-test="anthropic">Test</button>
+                <button type="button" class="mini-btn active" id="ai-en-anthropic">On</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <div class="ai-key-row">
+                <input type="password" class="ai-input" id="ai-anthropic-key" placeholder="sk-ant-api03-…" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="anthropic" title="Remove saved key">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-anthropic-model" list="ai-anthropic-models-list" placeholder="claude-haiku-4-5-20251001" autocomplete="off" spellcheck="false" />
+              <datalist id="ai-anthropic-models-list">
+                <option value="claude-haiku-4-5-20251001"></option>
+                <option value="claude-sonnet-4-6"></option>
+                <option value="claude-3-5-haiku-latest"></option>
+              </datalist>
+            </div>
+            <div class="ai-test-result" id="ai-test-res-anthropic"></div>
+          </div>
+
+          <div class="ai-prov-card" data-ai-prov="openai">
+            <div class="ai-prov-head">
+              <div><strong>OpenAI</strong><span class="ai-prov-badge" id="ai-badge-openai">Not set</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" data-ai-test="openai">Test</button>
+                <button type="button" class="mini-btn active" id="ai-en-openai">On</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <div class="ai-key-row">
+                <input type="password" class="ai-input" id="ai-openai-key" placeholder="sk-…" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="openai" title="Remove saved key">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-openai-model" list="ai-openai-models-list" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false" />
+              <datalist id="ai-openai-models-list">
+                <option value="gpt-4o-mini"></option>
+                <option value="gpt-4.1-mini"></option>
+                <option value="gpt-4.1"></option>
+              </datalist>
+            </div>
+            <div class="ai-test-result" id="ai-test-res-openai"></div>
+          </div>
+
+          <div class="ai-prov-card" data-ai-prov="gemini">
+            <div class="ai-prov-head">
+              <div><strong>Google Gemini</strong><span class="ai-prov-badge" id="ai-badge-gemini">Not set</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" data-ai-test="gemini">Test</button>
+                <button type="button" class="mini-btn active" id="ai-en-gemini">On</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <div class="ai-key-row">
+                <input type="password" class="ai-input" id="ai-gemini-key" placeholder="AIza…" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="gemini" title="Remove saved key">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-gemini-model" list="ai-gemini-models-list" placeholder="gemini-2.5-flash" autocomplete="off" spellcheck="false" />
+              <datalist id="ai-gemini-models-list">
+                <option value="gemini-2.5-flash"></option>
+                <option value="gemini-2.5-pro"></option>
+              </datalist>
+            </div>
+            <div class="ai-test-result" id="ai-test-res-gemini"></div>
+          </div>
+
+          <div class="ai-prov-card ai-prov-span-2" data-ai-prov="custom">
+            <div class="ai-prov-head">
+              <div><strong>Custom / OpenRouter (OpenAI-Compatible)</strong><span class="ai-prov-badge" id="ai-badge-custom">Optional</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" data-ai-test="custom">Test</button>
+                <button type="button" class="mini-btn active" id="ai-en-custom">On</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields ai-prov-fields-row">
+              <input type="text" class="ai-input" id="ai-custom-url" placeholder="Base URL (e.g. https://openrouter.ai/api/v1)" autocomplete="off" spellcheck="false" />
+              <input type="text" class="ai-input" id="ai-custom-model" placeholder="Model ID (e.g. anthropic/claude-3.5-haiku)" autocomplete="off" spellcheck="false" />
+              <div class="ai-key-row">
+                <input type="password" class="ai-input" id="ai-custom-key" placeholder="API Key (optional for local servers)" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="custom" title="Remove saved key">Clear</button>
+              </div>
+            </div>
+            <div class="ai-test-result" id="ai-test-res-custom"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ai-cfg-section">
+        <div class="ai-cfg-sec-head">
+          <div>
+            <strong>Bring Your Own Voice (Dictation, Commands &amp; TTS)</strong>
+            <span>On-device native ($0) works out of the box for right-pane dictation &amp; canvas commands — swap for OpenAI Whisper, Groq Whisper, Deepgram, Custom STT, or use your own system tool (Wispr Flow, Superwhisper, macOS Fn)</span>
+          </div>
+        </div>
+        <div class="ai-prov-grid">
+          <div class="ai-prov-card">
+            <div class="ai-prov-head">
+              <div><strong>Voice Input (Speech-to-Text)</strong><span class="ai-prov-badge" id="ai-badge-stt">Native</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" id="btn-ai-test-stt">Test</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <select class="ai-input ai-select" id="ai-voice-stt-prov" aria-label="Voice input provider">
+                <option value="native">On-Device Native ($0 · macOS Speech)</option>
+                <option value="openai_whisper">OpenAI Whisper (uses OpenAI key)</option>
+                <option value="groq_whisper">Groq Whisper (whisper-large-v3-turbo)</option>
+                <option value="deepgram">Deepgram Nova-3</option>
+                <option value="custom_stt">Custom OpenAI-Compatible STT</option>
+              </select>
+              <div class="ai-key-row" id="ai-stt-groq-row" style="display:none">
+                <input type="password" class="ai-input" id="ai-voice-groq-key" placeholder="gsk_… (Groq API key)" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="groq">Clear</button>
+              </div>
+              <div class="ai-key-row" id="ai-stt-deepgram-row" style="display:none">
+                <input type="password" class="ai-input" id="ai-voice-deepgram-key" placeholder="Deepgram API key" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="deepgram">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-voice-stt-url" style="display:none" placeholder="STT Base URL (e.g. http://127.0.0.1:8000/v1)" autocomplete="off" spellcheck="false" />
+              <div class="ai-key-row" id="ai-stt-custom-key-row" style="display:none">
+                <input type="password" class="ai-input" id="ai-voice-custom-stt-key" placeholder="Custom STT API key (optional)" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="custom_stt">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-voice-stt-model" style="display:none" placeholder="Model override (blank = default)" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="ai-test-result" id="ai-test-res-stt"></div>
+          </div>
+
+          <div class="ai-prov-card">
+            <div class="ai-prov-head">
+              <div><strong>Voice Output (Read Aloud / TTS)</strong><span class="ai-prov-badge" id="ai-badge-tts">Off</span></div>
+              <div class="ai-prov-actions">
+                <button type="button" class="mini-btn ai-test-btn" id="btn-ai-test-tts">Test Voice</button>
+              </div>
+            </div>
+            <div class="ai-prov-fields">
+              <select class="ai-input ai-select" id="ai-voice-tts-prov" aria-label="Voice output provider">
+                <option value="off">Off</option>
+                <option value="native">Browser / macOS Native ($0)</option>
+                <option value="openai">OpenAI TTS (uses OpenAI key)</option>
+                <option value="elevenlabs">ElevenLabs</option>
+              </select>
+              <div class="ai-key-row" id="ai-tts-eleven-row" style="display:none">
+                <input type="password" class="ai-input" id="ai-voice-eleven-key" placeholder="sk_… (ElevenLabs API key)" autocomplete="off" spellcheck="false" />
+                <button type="button" class="mini-btn ai-clear-key" data-ai-clear="elevenlabs">Clear</button>
+              </div>
+              <input type="text" class="ai-input" id="ai-voice-tts-voice" style="display:none" placeholder="Voice (e.g. nova, alloy, or ElevenLabs Voice ID)" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="ai-test-result" id="ai-test-res-tts"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ai-cfg-footer">
+        <span class="ai-cfg-foot-note" id="ai-cfg-foot-note">Hot-swaps take effect immediately on the next prompt or summary.</span>
+        <button type="button" class="mini-btn active ai-save-btn" id="btn-ai-cfg-save">Save &amp; Hot-Swap</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 2: Theme Studio — Live Mock Design Environment (Grouped Dropdowns + Right-Pane & Activity Temperature Sliders) -->
+  <div id="settings-pane-theme" class="settings-pane active" role="tabpanel" aria-labelledby="tab-settings-theme">
+    <div id="frost-panel" class="studio-grid">
+    <!-- Left Column: Live Mock SpareMonitor Sandbox (Canvas + Activity Temperatures + Current Right Pane) -->
+    <div class="studio-preview-col">
+      <div class="studio-mock-board">
+        <div class="studio-mock-canvas">
+          <div class="studio-mock-orb mock-orb-north"><span>my-app</span></div>
+          <div class="studio-mock-orb mock-orb-selected"><span>Active Doc</span></div>
+          <div class="studio-mock-orb mock-orb-now"><span>Do Next</span></div>
+          <div class="studio-mock-orb mock-orb-done"><span>Shipped</span></div>
+          <div class="studio-mock-orb mock-orb-chat"><span>Live Chat</span></div>
+        </div>
+
+        <div class="studio-mock-temps" aria-label="Live Activity Temperatures preview">
+          <div class="rail-thread-row is-temp-hot studio-mock-temp">
+            <span class="studio-mock-temp-tag">Hot</span>
+            <span class="studio-mock-temp-name">Live turn · now</span>
+          </div>
+          <div class="rail-thread-row is-temp-warm studio-mock-temp">
+            <span class="studio-mock-temp-tag">Warm</span>
+            <span class="studio-mock-temp-name">Recent · 2m</span>
+          </div>
+          <div class="rail-thread-row is-temp-cooling studio-mock-temp">
+            <span class="studio-mock-temp-tag">Cooling</span>
+            <span class="studio-mock-temp-name">Quiet · 4m</span>
+          </div>
+          <div class="rail-thread-row is-temp-cold studio-mock-temp">
+            <span class="studio-mock-temp-tag">Cold</span>
+            <span class="studio-mock-temp-name">Idle · 12m</span>
+          </div>
+        </div>
+
+        <div class="studio-mock-drawer">
+          <div class="studio-mock-head">
+            <div class="studio-mock-head-top">
+              <div class="studio-mock-title">Launch Copy Map — Core Funnel</div>
+              <div class="studio-mock-modes" aria-hidden="true">
+                <span class="is-active">simple</span>
+                <span>full md</span>
+                <span>edit</span>
+              </div>
+            </div>
+            <div class="studio-mock-meta">Updated 2m ago</div>
+            <div class="studio-mock-search">
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14"/></svg>
+              <span>Search doc, topics, quotes…</span>
+            </div>
+          </div>
+
+          <div class="studio-mock-body">
+            <div class="rp-group rp-tldr-crimson studio-mock-card is-tldr">
+              <div class="rp-group-head"><span class="rp-badge">TL;DR</span></div>
+              <p class="simple-tldr">Local-first API service with instant staging previews and zero-config rollbacks.</p>
+            </div>
+
+            <div class="rp-group rp-amber studio-mock-card">
+              <div class="rp-group-head"><span class="rp-badge">What You Need To Decide / Do Next</span></div>
+              <p class="rp-body">Approve billing webhook retry policy before tagging the release.</p>
+            </div>
+
+            <div class="studio-mock-pair">
+              <div class="rp-group rp-emerald studio-mock-card">
+                <div class="rp-group-head"><span class="rp-badge">Already Done</span></div>
+                <p class="rp-body">98/98 tests green + live preview synced.</p>
+              </div>
+              <div class="rp-group rp-cyan studio-mock-card">
+                <div class="rp-group-head"><span class="rp-badge">Just Happened</span></div>
+                <p class="rp-body">Locked frosted glass defaults.</p>
+              </div>
+            </div>
+
+            <div class="studio-mock-pair">
+              <div class="cal-row k-stage studio-mock-cal">
+                <div class="cal-row-main">
+                  <div class="cal-row-top">
+                    <span class="cal-row-title">Stage 0 · Auth &amp; Billing</span>
+                    <span class="cal-when">DEC 13</span>
+                  </div>
+                  <div class="cal-row-meta">
+                    <span class="cal-proj-tag">MY-APP</span>
+                    <span class="cal-owner-tag o-me">ONLY YOU</span>
+                  </div>
+                </div>
+              </div>
+              <div class="rp-group rp-crimson studio-mock-card">
+                <div class="rp-group-head"><span class="rp-badge">Keep In Mind</span></div>
+                <p class="rp-body">Never log raw API keys or session cookies.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Grouped Collapsible Dropdown Controls -->
+    <div class="studio-controls-col">
+      <div class="frost-ctrl-row studio-appearance-row">
+        <div>
+          <strong>Appearance</strong>
+          <span class="studio-mode-note" id="val-studio-mode-note">Dark &amp; Light save separately</span>
+        </div>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn" id="btn-studio-dark">Dark</button>
+          <button type="button" class="mode-btn" id="btn-studio-light">Light</button>
+        </div>
+      </div>
+
+      <!-- Group 1: Right Pane & Canvas (Palette Dropdown + Custom Swatches + Right-Pane Sliders) -->
+      <details class="studio-accordion" id="studio-acc-rightpane" open>
+        <summary class="studio-acc-summary">
+          <div class="studio-acc-title-wrap">
+            <strong>Right Pane &amp; Canvas</strong>
+            <span class="studio-acc-sub" id="val-studio-scheme">Cherry (Classic)</span>
+          </div>
+          <div class="studio-acc-meta">
+            <span class="scheme-dots studio-acc-dots" id="studio-rp-summary-dots" aria-hidden="true">
+              <i style="background:#7a1126"></i><i style="background:#e2caff"></i><i style="background:#ffe886"></i><i style="background:#9af2cc"></i><i style="background:#9ce8ff"></i>
+            </span>
+            <svg class="studio-acc-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>
+          </div>
+        </summary>
+        <div class="studio-acc-body">
+          <div class="studio-sub-group">
+            <div class="frost-ctrl-row">
+              <strong>Colors</strong>
+              <span class="studio-sub-hint">Fruit palette &amp; custom swatches</span>
+            </div>
+            <div class="studio-palette-dropdown" id="studio-palette-dropdown">
+              <button type="button" class="studio-palette-trigger" id="btn-palette-dropdown" aria-haspopup="listbox" aria-expanded="false" aria-controls="studio-scheme-grid">
+                <span class="studio-palette-trigger-left">
+                  <span class="scheme-dots" id="studio-palette-trigger-dots" aria-hidden="true">
+                    <i style="background:#7a1126"></i><i style="background:#e2caff"></i><i style="background:#ffe886"></i><i style="background:#9af2cc"></i><i style="background:#9ce8ff"></i><i style="background:#aed4ff"></i>
+                  </span>
+                  <span class="studio-palette-trigger-label" id="studio-palette-trigger-label">Cherry (Classic)</span>
+                </span>
+                <svg class="studio-palette-caret" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>
+              </button>
+              <div class="studio-palette-menu" id="studio-scheme-grid" role="listbox" aria-label="Fruit color palettes">
+                <button type="button" class="scheme-card active" data-scheme="cherry" role="option" aria-selected="true">
+                  <span class="scheme-dots"><i style="background:#7a1126"></i><i style="background:#e2caff"></i><i style="background:#ffe886"></i><i style="background:#9af2cc"></i><i style="background:#9ce8ff"></i><i style="background:#aed4ff"></i></span>
+                  <span class="scheme-label">Cherry (Classic)</span>
+                </button>
+                <button type="button" class="scheme-card" data-scheme="kiwi" role="option" aria-selected="false">
+                  <span class="scheme-dots"><i style="background:#2f5d1e"></i><i style="background:#a8ecff"></i><i style="background:#b9f25c"></i><i style="background:#7ee6a8"></i><i style="background:#e3a8f5"></i><i style="background:#f79d7e"></i></span>
+                  <span class="scheme-label">Kiwi · Lime &amp; Berry</span>
+                </button>
+                <button type="button" class="scheme-card" data-scheme="dragonfruit" role="option" aria-selected="false">
+                  <span class="scheme-dots"><i style="background:#9e1068"></i><i style="background:#8ef2ec"></i><i style="background:#ff8ac4"></i><i style="background:#8cf078"></i><i style="background:#c9a8ff"></i><i style="background:#ffe07a"></i></span>
+                  <span class="scheme-label">Dragonfruit · Pitaya &amp; Lime</span>
+                </button>
+                <button type="button" class="scheme-card" data-scheme="blueberry" role="option" aria-selected="false">
+                  <span class="scheme-dots"><i style="background:#253778"></i><i style="background:#e2c4ff"></i><i style="background:#ffd36e"></i><i style="background:#87c5ff"></i><i style="background:#b5b0ff"></i><i style="background:#ffa878"></i></span>
+                  <span class="scheme-label">Blueberry · Indigo &amp; Honey</span>
+                </button>
+                <button type="button" class="scheme-card" data-scheme="mango" role="option" aria-selected="false">
+                  <span class="scheme-dots"><i style="background:#a84406"></i><i style="background:#a8dcff"></i><i style="background:#ffcf52"></i><i style="background:#6ce3cf"></i><i style="background:#ffa85c"></i><i style="background:#c4a6ff"></i></span>
+                  <span class="scheme-label">Mango · Gold &amp; Violet</span>
+                </button>
+                <button type="button" class="scheme-card" data-scheme="bloodorange" role="option" aria-selected="false">
+                  <span class="scheme-dots"><i style="background:#9e1b14"></i><i style="background:#d8c2ff"></i><i style="background:#ff926b"></i><i style="background:#6ee3e8"></i><i style="background:#82c4ff"></i><i style="background:#ffd078"></i></span>
+                  <span class="scheme-label">Blood Orange · Citrus &amp; Ocean</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="studio-custom-row studio-role-swatches" aria-label="Custom role colors">
+              <label class="role-swatch" title="TL;DR summary card">
+                <input type="color" data-role-color="tldr" value="#e2caff" />
+                <span>TL;DR</span>
+              </label>
+              <label class="role-swatch" title="Do Next / Decide / My To-Dos">
+                <input type="color" data-role-color="amber" value="#ffe886" />
+                <span>Next</span>
+              </label>
+              <label class="role-swatch" title="Already Done / Shipped">
+                <input type="color" data-role-color="emerald" value="#9af2cc" />
+                <span>Done</span>
+              </label>
+              <label class="role-swatch" title="Just Happened / Live Chat">
+                <input type="color" data-role-color="cyan" value="#9ce8ff" />
+                <span>Chat</span>
+              </label>
+              <label class="role-swatch" title="Specs / Stages">
+                <input type="color" data-role-color="cobalt" value="#aed4ff" />
+                <span>Specs</span>
+              </label>
+              <label class="role-swatch" title="Keep In Mind / Watch Out">
+                <input type="color" data-role-color="crimson" value="#ffc48e" />
+                <span>Rules</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-sliders">
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Color Vividness</strong>
+                <span class="settings-val-readout" id="val-frost-pop">140%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Calm</span>
+                <input type="range" id="slider-frost-pop" class="glass-slider frost-pop-track" min="20" max="260" step="1" value="140" aria-label="Right-pane color vividness" />
+                <span class="glass-slider-edge">Electric</span>
+              </div>
+              <div class="vivid-presets" aria-label="Right-pane vividness quick presets">
+                <button type="button" class="vivid-chip" data-pop-preset="100">100%</button>
+                <button type="button" class="vivid-chip" data-pop-preset="140">140%</button>
+                <button type="button" class="vivid-chip" data-pop-preset="195">195%</button>
+                <button type="button" class="vivid-chip" data-pop-preset="245">245%</button>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Card Brightness</strong>
+                <span class="settings-val-readout" id="val-frost-brightness">72%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Dim</span>
+                <input type="range" id="slider-frost-brightness" class="glass-slider" min="15" max="100" step="1" value="72" aria-label="Right-pane card brightness" />
+                <span class="glass-slider-edge">Bright</span>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Frost &amp; Blur</strong>
+                <span class="settings-val-readout" id="val-frost-haze">1%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Clear</span>
+                <input type="range" id="slider-frost-haze" class="glass-slider frost-haze-track" min="0" max="100" step="1" value="1" aria-label="Right-pane frost intensity" />
+                <span class="glass-slider-edge">Frosted</span>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-row frost-ink-row">
+              <strong>Text Ink</strong>
+              <div class="mode-switch">
+                <button type="button" class="mode-btn" data-frost-ink="auto">Auto</button>
+                <button type="button" class="mode-btn active" data-frost-ink="dark">Dark</button>
+                <button type="button" class="mode-btn" data-frost-ink="light">Light</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Group 2: Active & Next Prompt Picks (Moved out of Right Pane & Canvas into its own studio section) -->
+      <details class="studio-accordion" id="studio-acc-active">
+        <summary class="studio-acc-summary">
+          <div class="studio-acc-title-wrap">
+            <strong>Active &amp; Picks</strong>
+            <span class="studio-acc-sub" id="val-studio-active-sub">Active node &amp; picks · 139%</span>
+          </div>
+          <div class="studio-acc-meta">
+            <span class="scheme-dots studio-acc-dots" id="studio-active-summary-dots" aria-hidden="true">
+              <i style="background:#7a1126"></i>
+            </span>
+            <svg class="studio-acc-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>
+          </div>
+        </summary>
+        <div class="studio-acc-body">
+          <div class="studio-sub-group">
+            <div class="frost-ctrl-row">
+              <strong>Presence Color</strong>
+              <span class="studio-sub-hint">Active orb &amp; ready Next Prompt Picks</span>
+            </div>
+            <div class="presence-swatches" id="presence-swatches" role="radiogroup" aria-label="Selected bubble presence color">
+              <button type="button" class="presence-swatch active" data-preset="crimson" style="--sw:#82172b" title="Deep Crimson (Default)" aria-label="Deep Crimson"></button>
+              <button type="button" class="presence-swatch" data-preset="forest" style="--sw:#1b4232" title="Deep Forest" aria-label="Deep Forest"></button>
+              <button type="button" class="presence-swatch" data-preset="cobalt" style="--sw:#1c3454" title="Deep Cobalt" aria-label="Deep Cobalt"></button>
+              <button type="button" class="presence-swatch" data-preset="ochre" style="--sw:#5c3c18" title="Deep Ochre" aria-label="Deep Ochre"></button>
+              <button type="button" class="presence-swatch" data-preset="plum" style="--sw:#3f2659" title="Deep Plum" aria-label="Deep Plum"></button>
+              <button type="button" class="presence-swatch" data-preset="graphite" style="--sw:#323234" title="Graphite" aria-label="Graphite"></button>
+              <label class="presence-swatch presence-swatch-custom" title="Custom presence color" aria-label="Custom presence color">
+                <input type="color" id="input-pref-sel-color" value="#6b1927" />
+                <span>+</span>
+              </label>
+            </div>
+            <div class="studio-custom-row" aria-label="Active custom color">
+              <label class="role-swatch" title="Active Node &amp; Ready Next Prompt Picks">
+                <input type="color" data-role-color="presence" value="#7a1126" />
+                <span>Active</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-sliders">
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Active &amp; Picks Vividness</strong>
+                <span class="settings-val-readout" id="val-frost-title">139%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Muted</span>
+                <input type="range" id="slider-frost-title" class="glass-slider frost-title-track" min="40" max="240" step="1" value="139" aria-label="Active and picks vividness" />
+                <span class="glass-slider-edge">Jewel</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Group 3: Activity Temperatures & Cooling (Threads Rail Colors, Cooling Sequence & Independent Sliders) -->
+      <details class="studio-accordion" id="studio-acc-temps">
+        <summary class="studio-acc-summary">
+          <div class="studio-acc-title-wrap">
+            <strong>Activity Temperatures &amp; Cooling</strong>
+            <span class="studio-acc-sub" id="val-studio-temp-cadence">Threads rail · 2·3·8m</span>
+          </div>
+          <div class="studio-acc-meta">
+            <span class="scheme-dots studio-acc-dots" id="studio-temp-summary-dots" aria-hidden="true">
+              <i style="background:#fff4de"></i><i style="background:#a30101"></i><i style="background:#a6d6f4"></i><i style="background:#0e3678"></i>
+            </span>
+            <svg class="studio-acc-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>
+          </div>
+        </summary>
+        <div class="studio-acc-body">
+          <div class="studio-sub-group">
+            <div class="frost-ctrl-row">
+              <strong>Temperature Colors</strong>
+              <button type="button" class="vivid-chip" id="btn-temp-colors-reset" title="Restore default temperature colors and sliders">Reset</button>
+            </div>
+            <div class="studio-custom-row" aria-label="Threads activity temperature colors">
+              <label class="role-swatch" title="Hot: thread active right now">
+                <input type="color" data-temp-color="hot" value="#fff4de" />
+                <span>Hot</span>
+              </label>
+              <label class="role-swatch" title="Warm: active recently">
+                <input type="color" data-temp-color="warm" value="#a30101" />
+                <span>Warm</span>
+              </label>
+              <label class="role-swatch" title="Cooling: going quiet">
+                <input type="color" data-temp-color="cooling" value="#a6d6f4" />
+                <span>Cooling</span>
+              </label>
+              <label class="role-swatch" title="Cold: idle">
+                <input type="color" data-temp-color="cold" value="#0e3678" />
+                <span>Cold</span>
+              </label>
+            </div>
+
+            <div class="temp-cadence-box" aria-label="Chat cooling sequence in minutes">
+              <div class="temp-cadence-head">
+                <span class="temp-cadence-title">Cooling Sequence (min)</span>
+                <div class="temp-cadence-presets" role="group" aria-label="Fibonacci cooling presets">
+                  <button type="button" class="vivid-chip" data-temp-preset="1,2,5" title="Fast Fibonacci: Warm 1m · Cooling 2m · Cold 5m">1·2·5</button>
+                  <button type="button" class="vivid-chip active" data-temp-preset="2,3,8" title="Default Fibonacci: Warm 2m · Cooling 3m · Cold 8m">2·3·8</button>
+                  <button type="button" class="vivid-chip" data-temp-preset="3,5,13" title="Relaxed Fibonacci: Warm 3m · Cooling 5m · Cold 13m">3·5·13</button>
+                  <button type="button" class="vivid-chip" data-temp-preset="5,8,21" title="Deep Fibonacci: Warm 5m · Cooling 8m · Cold 21m">5·8·21</button>
+                </div>
+              </div>
+              <div class="temp-cadence-inputs">
+                <label class="temp-cadence-field" title="Base minutes before Hot drops to Warm (longer threads hold heat longer)">
+                  <span>Warm</span>
+                  <input type="number" id="input-temp-hot-max" min="1" max="60" step="1" value="2" />
+                  <em>m</em>
+                </label>
+                <label class="temp-cadence-field" title="Base minutes before quick chats enter Cooling (longer threads hold warmth longer)">
+                  <span>Cooling</span>
+                  <input type="number" id="input-temp-cooling" min="1" max="120" step="1" value="3" />
+                  <em>m</em>
+                </label>
+                <label class="temp-cadence-field" title="Base minutes before short chats turn Cold (5+ msg threads stay out of Cold while active)">
+                  <span>Cold</span>
+                  <input type="number" id="input-temp-cold" min="2" max="240" step="1" value="8" />
+                  <em>m</em>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="studio-sliders">
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Color Vividness</strong>
+                <span class="settings-val-readout" id="val-temp-pop">140%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Calm</span>
+                <input type="range" id="slider-temp-pop" class="glass-slider frost-pop-track" min="20" max="260" step="1" value="140" aria-label="Activity temperatures color vividness" />
+                <span class="glass-slider-edge">Electric</span>
+              </div>
+              <div class="vivid-presets" aria-label="Activity temperature vividness quick presets">
+                <button type="button" class="vivid-chip" data-temp-pop-preset="100">100%</button>
+                <button type="button" class="vivid-chip" data-temp-pop-preset="140">140%</button>
+                <button type="button" class="vivid-chip" data-temp-pop-preset="195">195%</button>
+                <button type="button" class="vivid-chip" data-temp-pop-preset="245">245%</button>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Header &amp; Glow Vividness</strong>
+                <span class="settings-val-readout" id="val-temp-title">139%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Muted</span>
+                <input type="range" id="slider-temp-title" class="glass-slider frost-title-track" min="40" max="240" step="1" value="139" aria-label="Activity temperatures header and glow vividness" />
+                <span class="glass-slider-edge">Jewel</span>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Card Brightness</strong>
+                <span class="settings-val-readout" id="val-temp-brightness">72%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Dim</span>
+                <input type="range" id="slider-temp-brightness" class="glass-slider" min="15" max="100" step="1" value="72" aria-label="Activity temperatures card brightness" />
+                <span class="glass-slider-edge">Bright</span>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-group">
+              <div class="frost-ctrl-row">
+                <strong>Frost &amp; Blur</strong>
+                <span class="settings-val-readout" id="val-temp-haze">1%</span>
+              </div>
+              <div class="glass-slider-row">
+                <span class="glass-slider-edge">Clear</span>
+                <input type="range" id="slider-temp-haze" class="glass-slider frost-haze-track" min="0" max="100" step="1" value="1" aria-label="Activity temperatures frost intensity" />
+                <span class="glass-slider-edge">Frosted</span>
+              </div>
+            </div>
+
+            <div class="frost-ctrl-row frost-ink-row">
+              <strong>Text Ink</strong>
+              <div class="mode-switch">
+                <button type="button" class="mode-btn active" data-temp-ink="auto">Auto</button>
+                <button type="button" class="mode-btn" data-temp-ink="dark">Dark</button>
+                <button type="button" class="mode-btn" data-temp-ink="light">Light</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+    </div>
+  </div>
+
+  <!-- Tab: Sound Lab — Live Symmetric Glass Prompt-Sent Tuner -->
+  <div id="settings-pane-sound" class="settings-pane" role="tabpanel" aria-labelledby="tab-settings-sound">
+    <div class="studio-grid sound-lab-grid">
+      <!-- Left Column: Live Sweep Visualizer + Click-to-Audition Sandbox -->
+      <div class="studio-preview-col sound-lab-stage-col">
+        <div class="sound-lab-stage">
+          <div class="sound-lab-viz-card">
+            <div class="sound-lab-viz-head">
+              <div>
+                <span class="sound-lab-eyebrow">Prompt Sent Notification</span>
+                <strong class="sound-lab-preset-title" id="sfx-viz-title">Arc · Studio Default</strong>
+              </div>
+              <div class="sound-lab-readouts" aria-live="polite">
+                <span class="sound-lab-chip" id="sfx-viz-hz">255 → 828 Hz</span>
+                <span class="sound-lab-chip" id="sfx-viz-ms">188 ms</span>
+              </div>
+            </div>
+            <div class="sound-lab-svg-wrap" id="sfx-viz-wrap" title="Click waveform to audition sent sound" role="button" tabindex="0" aria-label="Audition prompt sent sound curve">
+              <svg id="sfx-curve-svg" viewBox="0 0 320 120" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="sfxCurveAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.24" />
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.01" />
+                  </linearGradient>
+                </defs>
+                <g class="sfx-grid-lines">
+                  <line x1="12" y1="24" x2="308" y2="24" />
+                  <line x1="12" y1="60" x2="308" y2="60" />
+                  <line x1="12" y1="96" x2="308" y2="96" />
+                </g>
+                <path id="sfx-curve-area" class="sfx-curve-area" d="" />
+                <path id="sfx-curve-air" class="sfx-curve-air" d="" />
+                <path id="sfx-curve-path" class="sfx-curve-path" d="" />
+                <line id="sfx-playhead-line" class="sfx-playhead-line" x1="12" y1="14" x2="12" y2="106" />
+                <circle id="sfx-playhead-dot" class="sfx-playhead-dot" cx="12" cy="96" r="4.5" />
+              </svg>
+            </div>
+            <div class="sound-lab-actions">
+              <button type="button" class="sound-lab-btn primary" id="btn-sfx-test-send">Test Sent</button>
+              <button type="button" class="sound-lab-btn" id="btn-sfx-test-recv" title="Time-reversed symmetric mirror">Test Mirror</button>
+              <button type="button" class="sound-lab-btn ghost" id="btn-sfx-copy">Copy Spec</button>
+              <button type="button" class="sound-lab-btn ghost" id="btn-sfx-reset" title="Restore studio default calibration">Studio Default</button>
+            </div>
+          </div>
+
+          <div class="sound-lab-mute-banner" id="sfx-mute-banner" hidden>
+            <span>Global sound is currently muted — tests play here, but live sends stay silent until unmuted.</span>
+            <button type="button" class="mini-btn active" id="btn-sfx-unmute-global">Unmute</button>
+          </div>
+
+          <!-- Realistic interactive click-to-send sandbox -->
+          <div class="sound-lab-sandbox">
+            <div class="sound-lab-sandbox-label">Try it like the real flow</div>
+            <button type="button" class="sound-lab-mock-pick" id="btn-sfx-mock-pick">
+              <div class="sound-lab-mock-pick-top">
+                <span class="sound-lab-mock-pick-kicker">Next Prompt Pick</span>
+                <span class="sound-lab-mock-send-pill" id="sfx-mock-pick-pill">Send</span>
+              </div>
+              <div class="sound-lab-mock-pick-body">Run the verification pass and ship the updated Sound Lab.</div>
+            </button>
+            <div class="sound-lab-mock-composer">
+              <span class="sound-lab-mock-input">Send any prompt to this thread…</span>
+              <button type="button" class="sound-lab-mock-send-btn" id="btn-sfx-mock-compose">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Curve Presets + Live Sliders -->
+      <div class="studio-controls-col sound-lab-controls-col">
+        <div class="frost-ctrl-row">
+          <div>
+            <strong>Prompt Sent Sound</strong>
+            <span class="studio-mode-note">Plays on Next Prompt click &amp; any prompt send</span>
+          </div>
+          <button type="button" class="mini-btn active" id="btn-sfx-enabled">On</button>
+        </div>
+
+        <div class="studio-section">
+          <div class="frost-ctrl-row">
+            <strong>Sweep Curve</strong>
+            <span class="studio-scheme-name" id="val-sfx-preset">Arc</span>
+          </div>
+          <div class="sfx-preset-grid" id="sfx-preset-grid" role="radiogroup" aria-label="Prompt sent curve presets">
+            <button type="button" class="sfx-preset-card active" data-sfx-preset="arc">
+              <svg viewBox="0 0 44 20" width="44" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 17 C 14 16, 18 4, 41 3" /></svg>
+              <span class="sfx-preset-name">Arc</span>
+              <span class="sfx-preset-sub">Default</span>
+            </button>
+            <button type="button" class="sfx-preset-card" data-sfx-preset="glass">
+              <svg viewBox="0 0 44 20" width="44" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 17 Q 22 14, 41 3" /></svg>
+              <span class="sfx-preset-name">Glass</span>
+              <span class="sfx-preset-sub">Concave</span>
+            </button>
+            <button type="button" class="sfx-preset-card" data-sfx-preset="whip">
+              <svg viewBox="0 0 44 20" width="44" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 17 C 22 17, 30 14, 41 3" /></svg>
+              <span class="sfx-preset-name">Whip</span>
+              <span class="sfx-preset-sub">J-curve</span>
+            </button>
+            <button type="button" class="sfx-preset-card" data-sfx-preset="swell">
+              <svg viewBox="0 0 44 20" width="44" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 17 C 10 6, 22 4, 41 3" /></svg>
+              <span class="sfx-preset-name">Swell</span>
+              <span class="sfx-preset-sub">Convex</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="studio-sliders">
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Pitch</strong>
+              <span class="settings-val-readout" id="val-sfx-pitch">0.69x</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Deep</span>
+              <input type="range" id="slider-sfx-pitch" class="glass-slider" min="0.45" max="1.40" step="0.01" value="0.69" aria-label="Prompt sent sound pitch" />
+              <span class="glass-slider-edge">Bright</span>
+            </div>
+          </div>
+
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Length (Stretch)</strong>
+              <span class="settings-val-readout" id="val-sfx-stretch">2.00x</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Snappy</span>
+              <input type="range" id="slider-sfx-stretch" class="glass-slider" min="0.60" max="2.00" step="0.05" value="2.00" aria-label="Prompt sent sound length" />
+              <span class="glass-slider-edge">Plush</span>
+            </div>
+          </div>
+
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Volume</strong>
+              <span class="settings-val-readout" id="val-sfx-vol">35%</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Whisper</span>
+              <input type="range" id="slider-sfx-vol" class="glass-slider" min="0.15" max="1.50" step="0.05" value="0.35" aria-label="Prompt sent sound volume" />
+              <span class="glass-slider-edge">Loud</span>
+            </div>
+          </div>
+
+          <div class="sound-lab-divider">Tone Sculpting <span>(100% = studio default)</span></div>
+
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Air Whoosh</strong>
+              <span class="settings-val-readout" id="val-sfx-air">100%</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Pure Tone</span>
+              <input type="range" id="slider-sfx-air" class="glass-slider" min="0.00" max="1.60" step="0.05" value="1.00" aria-label="Air ribbon whoosh mix" />
+              <span class="glass-slider-edge">Airy</span>
+            </div>
+          </div>
+
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Glass Shimmer</strong>
+              <span class="settings-val-readout" id="val-sfx-shimmer">100%</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Warm</span>
+              <input type="range" id="slider-sfx-shimmer" class="glass-slider" min="0.00" max="2.00" step="0.05" value="1.00" aria-label="Harmonic shimmer and brightness" />
+              <span class="glass-slider-edge">Crystal</span>
+            </div>
+          </div>
+
+          <div class="frost-ctrl-group">
+            <div class="frost-ctrl-row">
+              <strong>Room Space</strong>
+              <span class="settings-val-readout" id="val-sfx-room">100%</span>
+            </div>
+            <div class="glass-slider-row">
+              <span class="glass-slider-edge">Dry</span>
+              <input type="range" id="slider-sfx-room" class="glass-slider" min="0.00" max="2.00" step="0.05" value="1.00" aria-label="Early reflection studio room air" />
+              <span class="glass-slider-edge">Spacious</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<button class="reopen-peek-btn" id="btn-reopen-peek" title="Show right pane" aria-label="Show right pane">
+  <svg class="reopen-peek-eye" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/>
+    <circle cx="12" cy="12" r="3"/>
+  </svg>
+</button>
+
+<div id="toast"></div>
+
+<div id="stage">
+  <canvas id="links-canvas" aria-hidden="true"></canvas>
+  <div id="world">
+    <div id="zones-layer"></div>
+    <svg id="links-svg" viewBox="-3000 -3000 6000 6000"></svg>
+    <div id="link-labels-layer"></div>
+    <div id="stickies-layer"></div>
+  </div>
+</div>
+
+<!-- Subtle Left-Edge Pull Handle for Cross-Repo Threads & Overnight Review -->
+<button type="button" class="brief-rail-handle" id="brief-rail-handle" title="Pop out Cross-Repo Threads &amp; Review (⌘⇧B)" aria-label="Pop out Cross-Repo Threads">
+  <span class="brief-handle-text">Threads</span>
+</button>
+
+<!-- Docked Left-Bar Cross-Repo Active Threads (Auto-Height, Theme-Matched Frosted Glass) -->
+<aside id="brief-rail" class="brief-rail" aria-hidden="true" aria-label="Cross-Repo Active Threads">
+  <div class="brief-rail-resizer-s" id="brief-rail-resizer-s" title="Drag edge to resize height (double-click to auto-fit)"></div>
+  <div class="brief-rail-resizer-se" id="brief-rail-resizer-se" title="Drag diagonally to scale everything bigger or smaller (double-click to reset)"></div>
+  <div class="brief-rail-head">
+    <div class="brief-rail-top-row" title="Click to close Active Threads · Drag to move">
+      <div class="brief-rail-title-wrap">
+        <span class="brief-rail-day" id="brief-rail-day">Cross-Repo</span>
+        <h2 class="brief-rail-title" id="brief-rail-title">Active Threads</h2>
+      </div>
+      <div class="brief-rail-actions">
+        <button type="button" class="brief-zoom-pill" id="btn-brief-zoom-reset" style="display:none;" title="Threads zoom (⌃− / ⌃+ or ⌘− / ⌘+ · Click or ⌃0 to reset to 100%)" aria-label="Reset Threads zoom to 100%">100%</button>
+        <button type="button" class="icon-btn brief-ico-btn detach-pin-btn" id="btn-brief-pin-top" title="Keep Threads floating above other windows" aria-label="Pin Threads on top" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2 1.8v1.2H4.3V8.5l2-1.8-.8-4.2z"/><path d="M8 9.7v4.3"/></svg>
+        </button>
+        <button type="button" class="icon-btn brief-ico-btn detach-toggle-btn" id="btn-brief-detach" title="Detach Threads into its own floating macOS window" aria-label="Detach Threads">
+          <svg class="ico-popout" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+          <svg class="ico-redock" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 8.5h-4v-4"/><path d="M7.5 8.5l6-6"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+        </button>
+        <button type="button" class="icon-btn brief-ico-btn" id="btn-brief-refresh" title="Refresh threads" aria-label="Refresh threads">↻</button>
+      </div>
+    </div>
+    <div class="brief-controls-row">
+      <div class="brief-status-filter" id="brief-status-filter" role="tablist" aria-label="Filter threads by turn status">
+        <button type="button" class="brief-filter-btn is-you-tab is-active" data-brief-filter="you" role="tab" aria-selected="true" title="Agent finished. The next move is yours."><span class="brief-filter-dot dot-you" aria-hidden="true"></span>Ready for you <span class="brief-filter-count" id="brief-cnt-you">0</span></button>
+        <button type="button" class="brief-filter-btn is-waiting-tab" data-brief-filter="waiting" role="tab" aria-selected="false" title="An agent is working. Nothing for you yet."><span class="brief-filter-dot dot-waiting" aria-hidden="true"></span>Waiting on agent <span class="brief-filter-count" id="brief-cnt-waiting">0</span></button>
+      </div>
+    </div>
+  </div>
+  <div class="brief-rail-stage">
+    <div class="brief-rail-resizer" id="brief-rail-resizer" role="button" tabindex="0" title="Click side edge to close Threads · Drag to resize width" aria-label="Click side edge to close Threads or drag to resize width"></div>
+    <div class="brief-rail-body" id="brief-rail-body">
+      <div class="simple-loading">Loading active threads…</div>
+    </div>
+  </div>
+</aside>
+
+<!-- Bottom-Left Calendar Dock (Detachable) + Compact Bug Report -->
+<section id="cal-dock" class="cal-dock" aria-label="Calendar and Quick Bug Report">
+  <div class="cal-surface-wrap" id="cal-surface-wrap">
+    <button type="button" id="cal-pill" class="cal-pill" title="Open Calendar" style="display:none;">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M5 1.8v2.4M11 1.8v2.4M2 6.8h12"/></svg>
+      <span class="cal-pill-title" id="cal-pill-title">Calendar</span>
+      <span class="cal-pill-badge" id="cal-pill-badge">0</span>
+    </button>
+    <div class="cal-card" id="cal-card">
+      <div class="cal-head" id="cal-head" title="Click month area to close calendar">
+        <div class="cal-head-left" id="cal-head-close" role="button" tabindex="0" aria-label="Close calendar" title="Click to close calendar">
+          <svg class="cal-head-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M5 1.8v2.4M11 1.8v2.4M2 6.8h12"/></svg>
+          <span class="cal-month-label" id="cal-month-label">December 2026</span>
+          <svg class="cal-head-caret" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+          <span class="cal-today-count" id="cal-today-count"></span>
+        </div>
+        <div class="cal-head-actions">
+          <button type="button" class="cal-ico-btn" id="cal-prev-mo" title="Previous month" aria-label="Previous month">‹</button>
+          <button type="button" class="cal-ico-btn" id="cal-next-mo" title="Next month" aria-label="Next month">›</button>
+          <button type="button" class="cal-mini-btn" id="cal-go-today" title="Jump to today">Today</button>
+          <button type="button" class="cal-ico-btn detach-pin-btn" id="btn-cal-pin-top" title="Keep Calendar floating above other windows" aria-label="Pin Calendar on top" aria-pressed="false">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2 1.8v1.2H4.3V8.5l2-1.8-.8-4.2z"/><path d="M8 9.7v4.3"/></svg>
+          </button>
+          <button type="button" class="cal-ico-btn detach-toggle-btn" id="btn-cal-detach" title="Detach Calendar into its own window" aria-label="Detach Calendar">
+            <svg class="ico-popout" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+            <svg class="ico-redock" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 8.5h-4v-4"/><path d="M7.5 8.5l6-6"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="cal-grid-wrap">
+        <div class="cal-dow">
+          <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+        </div>
+        <div class="cal-days" id="cal-days"></div>
+      </div>
+
+      <form class="cal-add-form cal-quick-form" id="cal-add-form">
+        <div class="cal-quick-row">
+          <input type="text" id="cal-f-title" class="cal-input cal-quick-input" placeholder="Add to calendar…" autocomplete="off" required />
+          <button type="button" class="cal-ico-btn cal-more-btn" id="cal-toggle-add" title="Optional start &amp; end dates" aria-label="Optional start and end dates" aria-expanded="false">⋯</button>
+          <button type="submit" class="cal-save-btn">Add</button>
+        </div>
+        <div class="cal-add-extra" id="cal-add-extra" style="display:none;">
+          <div class="cal-form-row">
+            <input type="date" id="cal-f-start" class="cal-input cal-date-input" title="Start date" />
+            <input type="date" id="cal-f-end" class="cal-input cal-date-input" title="Optional end date" />
+          </div>
+        </div>
+      </form>
+
+      <div class="cal-feed-bar" id="cal-feed-bar" style="display:none;">
+        <button type="button" class="cal-day-clear" id="cal-day-clear"></button>
+      </div>
+
+      <div class="cal-list" id="cal-list"></div>
+    </div>
+  </div>
+
+  <!-- Compact Icon-Only Bug Report Button right next to Calendar -->
+  <div class="bug-report-wrap" id="bug-report-wrap">
+    <div class="bug-popover" id="bug-popover" role="dialog" aria-label="Report a bug" aria-hidden="true">
+      <div class="bug-pop-head">
+        <span class="bug-pop-title">Report a bug</span>
+        <div class="bug-pop-head-actions">
+          <button type="button" class="bug-hist-toggle" id="btn-bug-history" title="View sent &amp; queued bug reports"><span id="bug-hist-label">Reports</span> <span id="bug-hist-count">0</span></button>
+          <button type="button" class="cal-ico-btn bug-close-btn" id="btn-bug-close" title="Close (Esc)" aria-label="Close bug report">×</button>
+        </div>
+      </div>
+      <form class="bug-form" id="bug-form">
+        <div class="bug-area-row" id="bug-area-row" role="radiogroup" aria-label="Bug area">
+          <button type="button" class="bug-area-chip active" data-bug-area="general">General</button>
+          <button type="button" class="bug-area-chip" data-bug-area="ui">UI</button>
+          <button type="button" class="bug-area-chip" data-bug-area="calendar">Calendar</button>
+          <button type="button" class="bug-area-chip" data-bug-area="browser">Browser</button>
+          <button type="button" class="bug-area-chip" data-bug-area="threads">Threads</button>
+          <button type="button" class="bug-area-chip" data-bug-area="canvas">Canvas</button>
+        </div>
+        <textarea id="bug-desc" class="bug-textarea" rows="3" placeholder="What broke or felt off? (⌘↵ to send)" required></textarea>
+        <input type="text" id="bug-contact" class="bug-contact-input" placeholder="Email or @handle (optional — for follow-up)" autocomplete="email" maxlength="160" />
+        <div class="bug-form-foot">
+          <label class="bug-diag-label" title="Includes app version, macOS version, theme, layout &amp; recent console errors — never your files or chats">
+            <input type="checkbox" id="bug-include-diag" checked />
+            <span>Attach diagnostics</span>
+          </label>
+          <button type="submit" class="bug-submit-btn" id="btn-bug-submit">Send bug</button>
+        </div>
+      </form>
+      <div class="bug-fallback-bar" id="bug-fallback-bar" style="display:none;">
+        <div class="bug-fallback-msg" id="bug-fallback-msg">Saved on your Mac — couldn't reach sparemonitor.com right now.</div>
+        <div class="bug-fallback-actions">
+          <button type="button" class="bug-fallback-btn primary" id="btn-bug-retry-last">Retry</button>
+          <a href="mailto:bugs@sparemonitor.com" class="bug-fallback-btn" id="btn-bug-mailto">Email report</a>
+          <button type="button" class="bug-fallback-btn" id="btn-bug-copy-last">Copy</button>
+        </div>
+      </div>
+      <div class="bug-history-pane" id="bug-history-pane" style="display:none;">
+        <div class="bug-history-list" id="bug-history-list"></div>
+      </div>
+    </div>
+    <button type="button" class="bug-pill-btn" id="btn-bug-report" title="Send a bug report to SpareMonitor" aria-label="Send a bug report" aria-expanded="false" aria-controls="bug-popover">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5.5 5.8A2.5 2.5 0 0 1 10.5 5.8v4.2a2.5 2.5 0 0 1-5 0V5.8z"/>
+        <path d="M6.3 3.6 5.2 2.2M9.7 3.6l1.1-1.4"/>
+        <path d="M2.5 6.8h3M10.5 6.8h3M2.2 9.4h3.3M10.5 9.4h3.3M3.2 12l2.3-1.2M12.8 12l-2.3-1.2"/>
+      </svg>
+    </button>
+  </div>
+</section>
+
+<!-- Unified Native Browser (Web + Localhost Auto-Preview + iPhone 15 Pro Frame Toggle) -->
+<section id="web-browser-popout" class="web-browser-popout" aria-hidden="true">
+  <div class="web-browser-head" id="web-browser-drag-handle" title="Drag to move Browser (double-click to maximize)">
+    <div class="web-head-left">
+      <span class="web-drag-grip" title="Drag to move browser window" aria-hidden="true">
+        <svg viewBox="0 0 10 14" width="10" height="14" fill="currentColor"><circle cx="2.5" cy="2.5" r="1.2"/><circle cx="7.5" cy="2.5" r="1.2"/><circle cx="2.5" cy="7" r="1.2"/><circle cx="7.5" cy="7" r="1.2"/><circle cx="2.5" cy="11.5" r="1.2"/><circle cx="7.5" cy="11.5" r="1.2"/></svg>
+      </span>
+      <span class="web-brand-badge" title="SpareMonitor Browser" aria-label="SpareMonitor Browser">
+        <svg class="web-brand-mark" viewBox="6 4 84 79" width="21" height="20" fill="none" aria-hidden="true">
+          <defs>
+            <clipPath id="sm-wb-ch">
+              <path d="M31.4 45.2L33.6 37.5C34.5 34.5 35.9 32.2 37.67 30.64C44.76 23.76 52.39 17.36 60.88 12.27C66.96 8.74 73.63 5.51 80.80 5.38C85.20 4.73 88.70 10.16 85.48 13.59C78.22 22.88 69.30 30.79 59.56 37.39C49.98 43.83 39.54 49.08 28.46 52.35L27.98 50.72C38.89 47.50 49.18 42.32 58.61 35.98C68.20 29.48 76.99 21.70 84.14 12.55C86.48 10.14 83.82 6.54 80.80 7.08C73.94 7.22 67.57 10.36 61.75 13.73C53.38 18.75 45.85 25.07 38.86 31.86L35.6 42.2L31.4 45.2Z"/>
+            </clipPath>
+            <filter id="sm-wb-ooze" x="0" y="0" width="92" height="60" filterUnits="userSpaceOnUse">
+              <feGaussianBlur stdDeviation="0.38"/>
+            </filter>
+            <mask id="sm-wb-slit" maskUnits="userSpaceOnUse" x="0" y="0" width="92" height="60">
+              <rect width="92" height="60" fill="#FFFFFF"/>
+              <path d="M50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55L70.5 19.0C64.6 21.1 57.6 24.9 50.5 29.2Z" fill="#000000"/>
+            </mask>
+          </defs>
+          <g transform="scale(1 1.5167)">
+            <g clip-path="url(#sm-wb-ch)">
+              <path d="M32.4 41.8L33.2 37.2C34.1 34.2 35.4 31.8 37.23 30.19C44.36 23.28 52.03 16.84 60.56 11.73C66.74 8.14 73.52 4.87 80.80 4.75C85.70 4.07 89.52 10.17 85.98 13.97C78.68 23.32 69.70 31.28 59.91 37.91C50.28 44.39 39.78 49.67 28.63 52.96L28.63 52.96C39.70 49.50 50.11 44.09 59.64 37.51C69.29 30.79 78.11 22.78 85.40 13.53C88.57 10.16 85.12 4.84 80.80 5.48C73.65 5.61 67.00 8.84 60.94 12.36C52.44 17.41 44.91 23.94 37.88 30.85C36.3 33.2 35.0 35.4 33.9 38.4L32.4 41.8Z" fill="var(--brand-wing-ink)" opacity="0.65" filter="url(#sm-wb-ooze)"/>
+            </g>
+            <path d="M8 50L15.5 21H25.2L30.8 27.9C32.5 30.0 34.4 31.0 36.78 29.72C43.98 22.83 51.81 16.54 60.37 11.41C66.60 7.79 73.45 4.50 80.80 4.38C86.00 3.68 90.00 10.17 86.28 14.20C78.96 23.59 69.85 31.45 59.95 37.97C50.24 44.29 39.67 49.38 28.47 52.41L28.45 52.34C39.53 49.06 49.97 43.81 59.55 37.38C69.28 30.78 78.20 22.87 85.46 13.58C88.67 10.16 85.18 4.75 80.80 5.40C73.64 5.53 66.97 8.76 60.89 12.29C52.40 17.37 44.77 23.78 37.68 30.65C35.9 32.2 34.5 34.5 33.6 37.5L31.4 45.2C24.2 50.2 16.5 52.5 8 50ZM22.8 30.2L19.5 43.2C23.4 42.2 27.6 39.8 31.2 36.8L22.8 30.2Z" fill-rule="evenodd" fill="var(--brand-wing-ink)"/>
+            <path d="M28 50.8C48.5 44.8 70.5 30.2 84.2 12.6C86.2 10.0 84.8 7.0 80.8 7.0C70.2 7.0 54.5 16.5 38.8 31.8L35.6 42.2C43.5 34.5 50.5 29.2 50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55C65.0 28.6 50.4 41.0 28 50.8Z" fill="#DF2B20"/>
+            <g mask="url(#sm-wb-slit)">
+              <path d="M36.5 43.8C50.2 37.2 63.4 27.4 71.4 18.2C72.6 16.8 71.6 15.2 69.2 15.6C62.0 16.8 50.5 23.8 39.8 34.2L36.5 43.8Z" fill="#F45B49"/>
+              <path d="M41.8 39.2C50.8 34.4 59.2 28.0 64.4 22.0C65.1 21.1 64.4 20.1 62.8 20.5C57.8 21.6 50.2 26.2 43.4 33.0L41.8 39.2Z" fill="#FDBA74"/>
+            </g>
+          </g>
+        </svg>
+      </span>
+      <div class="web-tabs-strip" id="web-tabs-strip" role="tablist" aria-label="Browser tabs"></div>
+      <button type="button" class="icon-btn web-tab-add" id="btn-web-new-tab" title="New Tab (⌘T)" aria-label="New Tab">
+        <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>
+      </button>
+      <div class="web-live-local-wrap" id="web-live-local-wrap" style="display:none;">
+        <button type="button" class="mini-btn web-live-jump" id="btn-web-live-jump" title="Open live localhost server"><span class="preview-live-dot" id="preview-live-dot"></span><span id="web-live-jump-label">:3000</span></button>
+        <select class="preview-select web-live-select" id="web-live-select" style="display:none;" title="Switch live localhost server"></select>
+      </div>
+    </div>
+    <div class="web-head-actions">
+      <div class="web-head-tools" id="web-head-tools">
+        <button type="button" class="mini-btn web-plugins-btn active-shield" id="btn-web-plugins" title="AdBlock &amp; Browser Plugins" aria-label="AdBlock &amp; Browser Plugins">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6L13.2 3.7v4.1c0 3.2-2.2 5.4-5.2 6.6-3-1.2-5.2-3.4-5.2-6.6V3.7L8 1.6z"/><path d="M5.7 8l1.6 1.6 3.1-3.2"/></svg>
+        </button>
+        <button type="button" class="mini-btn web-agent-pill copilot" id="btn-web-agent-mode" style="display:none;" title="Agent Co-Pilot ON for external sites — click to switch back to Read-Only (localhost is always R/W)">
+          <span class="web-agent-full" id="web-agent-mode-full">Co-Pilot</span>
+          <span class="web-agent-short" id="web-agent-mode-short" aria-hidden="true">Co</span>
+        </button>
+        <button type="button" class="mini-btn detach-pin-btn web-detach-pin" id="btn-web-pin-top" title="Keep Browser floating above other windows" aria-label="Pin Browser on top" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2 1.8v1.2H4.3V8.5l2-1.8-.8-4.2z"/><path d="M8 9.7v4.3"/></svg>
+          <span class="web-btn-label">Float</span>
+        </button>
+        <button type="button" class="mini-btn detach-toggle-btn web-detach-btn" id="btn-web-detach" title="Detach Browser into its own macOS window (keeps all tabs &amp; audio live)" aria-label="Detach Browser">
+          <svg class="ico-popout" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+          <svg class="ico-redock" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 8.5h-4v-4"/><path d="M7.5 8.5l6-6"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+          <span class="detach-label web-btn-label">Detach</span>
+        </button>
+      </div>
+      <div class="win-dots" aria-label="Browser window controls">
+        <button type="button" class="win-dot" id="btn-web-min" title="Minimize Browser" aria-label="Minimize Browser">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.8 6h6.4"/></svg>
+        </button>
+        <button type="button" class="win-dot" id="btn-web-full" title="Full screen Browser" aria-label="Full screen Browser">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 7.8L2.8 9.2M2.8 6.4v2.8h2.8M7.8 4.2L9.2 2.8M9.2 5.6V2.8H6.4"/></svg>
+        </button>
+        <button type="button" class="win-dot" id="btn-web-close" title="Close Browser (⌘B)" aria-label="Close Browser">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.2 3.2l5.6 5.6M8.8 3.2L3.2 8.8"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <form class="web-nav-bar" id="web-url-form">
+    <button type="button" class="icon-btn web-nav-btn" id="btn-web-back" title="Back" aria-label="Back">←</button>
+    <button type="button" class="icon-btn web-nav-btn" id="btn-web-fwd" title="Forward" aria-label="Forward">→</button>
+    <button type="button" class="icon-btn web-nav-btn" id="btn-web-reload" title="Reload" aria-label="Reload">↻</button>
+    <input id="web-url-input" placeholder="Type URL or search… (⌘L)" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="both" aria-expanded="false" aria-controls="web-omnibox-suggest" />
+    <div class="web-omnibox-suggest" id="web-omnibox-suggest" role="listbox" aria-label="Remembered addresses" aria-hidden="true"></div>
+    <button type="button" class="icon-btn web-nav-btn web-chrome-btn" id="btn-web-chrome" title="Logged out — click to sign in with your Chrome profile" aria-label="Chrome profile: logged out">
+      <svg class="web-chrome-person-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="5.1" r="2.7"/><path d="M2.8 13.7c.6-2.6 2.6-3.8 5.2-3.8s4.6 1.2 5.2 3.8"/></svg>
+    </button>
+    <span class="web-nav-sep" aria-hidden="true"></span>
+    <div class="web-nav-actions" id="web-nav-actions">
+      <button type="button" class="mini-btn web-auto-btn active" id="btn-web-auto" style="display:none;" title="Auto-refresh localhost tab when files or chats update" aria-label="Auto-refresh localhost tab">
+        <span class="web-btn-label">Auto</span>
+        <span class="web-auto-glyph" aria-hidden="true">↻</span>
+      </button>
+      <button type="button" class="mini-btn web-phone-btn" id="btn-web-phone" aria-pressed="false" title="Toggle iPhone 15 Pro mobile viewport (393px)" aria-label="Toggle iPhone mobile viewport">
+        <svg viewBox="0 0 14 16" width="11" height="13" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="1.1" width="9.6" height="13.8" rx="2.1"/><line x1="5.6" y1="12.5" x2="8.4" y2="12.5"/></svg>
+        <span class="web-btn-label">Phone</span>
+      </button>
+      <button type="button" class="icon-btn preview-ico" id="btn-web-shot" title="Copy screenshot to clipboard (⌘V in any chat)" aria-label="Copy browser screenshot">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 5.2h2l1.1-1.7h5.4l1.1 1.7h2a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H2.2A1.2 1.2 0 0 1 1 12.5V6.4a1.2 1.2 0 0 1 1.2-1.2z"/><circle cx="8" cy="9.2" r="2.3"/></svg>
+      </button>
+      <button type="button" class="mini-btn web-pin-page-btn" id="btn-web-pin" title="Pin this page onto active project constellation (⌘D)" aria-label="Pin page to board">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2 1.8v1.2H4.3V8.5l2-1.8-.8-4.2z"/><path d="M8 9.7v4.3"/></svg>
+        <span class="web-btn-label">Pin</span>
+      </button>
+      <button type="button" class="mini-btn web-open-chrome-btn" id="btn-web-ext" title="Pop out in your main browser sized to Browser Pane (⌘⇧O) · Right-click to switch browser" aria-label="Open current tab in main browser">
+        <span class="web-btn-label" id="web-ext-browser-label">Browser</span>
+        <svg class="web-ext-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.2H3.4a1.2 1.2 0 0 0-1.2 1.2v6.2a1.2 1.2 0 0 0 1.2 1.2h6.2a1.2 1.2 0 0 0 1.2-1.2V7.8"/><path d="M8.2 2.2h3.6v3.6"/><path d="M11.8 2.2L6.3 7.7"/></svg>
+      </button>
+    </div>
+  </form>
+  <div class="web-device-stage" id="web-device-stage">
+    <div class="web-chrome-sheet" id="web-plugins-sheet" role="dialog" aria-modal="true" aria-label="AdBlock and Browser Plugins" aria-hidden="true">
+      <div class="web-chrome-card">
+        <div class="web-chrome-head">
+          <div>
+            <div class="web-chrome-title">AdBlock &amp; Browser Plugins</div>
+            <div class="web-chrome-sub">Native WebKit ad &amp; tracker blocking (EasyList) plus local JS/CSS plugins. Localhost is never blocked.</div>
+          </div>
+          <button type="button" class="icon-btn web-chrome-close" id="btn-web-plugins-close" title="Close" aria-label="Close AdBlock &amp; Plugins">×</button>
+        </div>
+
+        <div class="web-plugin-rows">
+          <label class="web-plugin-row">
+            <span class="web-plugin-copy">
+              <strong>Ad &amp; Tracker Blocker</strong>
+              <small id="web-adblock-meta">EasyList native WebKit blocker</small>
+            </span>
+            <input type="checkbox" id="chk-web-adblock" checked />
+          </label>
+          <label class="web-plugin-row" id="web-pause-domain-row" style="display:none;">
+            <span class="web-plugin-copy">
+              <strong id="web-pause-domain-label">Pause on this site</strong>
+              <small>Allow ads on the current domain</small>
+            </span>
+            <input type="checkbox" id="chk-web-pause-domain" />
+          </label>
+          <label class="web-plugin-row">
+            <span class="web-plugin-copy">
+              <strong>YouTube Ad Skipper</strong>
+              <small>Auto-skips in-stream video ads on YouTube</small>
+            </span>
+            <input type="checkbox" id="chk-web-yt-skipper" checked />
+          </label>
+          <label class="web-plugin-row">
+            <span class="web-plugin-copy">
+              <strong>Agent Co-Pilot (External Sites)</strong>
+              <small>Allow agent clicks &amp; fills on external sites. Localhost is always R/W automatically.</small>
+            </span>
+            <input type="checkbox" id="chk-web-copilot" checked />
+          </label>
+        </div>
+
+        <div class="web-chrome-actions" style="margin-top:8px; gap:8px;">
+          <button type="button" class="mini-btn" id="btn-web-adblock-refresh">Update Filter Lists</button>
+          <button type="button" class="mini-btn" id="btn-web-plugins-folder">Open Plugins Folder</button>
+        </div>
+
+        <div class="web-chrome-section-label" style="margin-top:12px;">Custom Local Plugins (<code>~/.mindboard/browser-plugins</code>)</div>
+        <div class="web-plugin-custom-list" id="web-plugin-custom-list">
+          <div class="web-plugin-empty">Drop any <code>.js</code> or <code>.css</code> file into the plugins folder to run it automatically.</div>
+        </div>
+        <div class="web-chrome-status" id="web-plugins-status" role="status" aria-live="polite"></div>
+        <div class="web-plugin-note">Note: macOS WebKit blocks ads natively at C++ speed and runs JS/CSS plugins, but cannot load Chrome <code>.crx</code> extensions directly.</div>
+      </div>
+    </div>
+    <div class="web-chrome-sheet" id="web-chrome-sheet" role="dialog" aria-modal="true" aria-label="Browser Logins and Main Browser Pop-Out" aria-hidden="true">
+      <div class="web-chrome-card">
+        <div class="web-chrome-head">
+          <div>
+            <div class="web-chrome-title">Browser Logins &amp; Pop-Out</div>
+            <div class="web-chrome-sub">Sync active logins from your desktop browser, or pick which browser opens matched to this pane on ⌘⇧O.</div>
+          </div>
+          <button type="button" class="icon-btn web-chrome-close" id="btn-web-chrome-close" title="Close" aria-label="Close browser settings">×</button>
+        </div>
+        <div class="web-chrome-section-label">Pop-Out Browser (⌘⇧O · Matches Browser Pane)</div>
+        <div class="web-chrome-scopes" id="web-popout-browsers" style="flex-wrap:wrap;"></div>
+        <div class="web-chrome-section-label">Sync Logins From Profile</div>
+        <div class="web-chrome-profiles" id="web-chrome-profiles"></div>
+        <div class="web-chrome-section-label">What to Import</div>
+        <div class="web-chrome-scopes" id="web-chrome-scopes">
+          <button type="button" class="web-chrome-scope active" data-chrome-scope="all">All Signed-In Sites</button>
+          <button type="button" class="web-chrome-scope" data-chrome-scope="google">Google &amp; YouTube</button>
+          <button type="button" class="web-chrome-scope" data-chrome-scope="dev">GitHub &amp; Dev Tools</button>
+        </div>
+        <label class="web-chrome-opt">
+          <input type="checkbox" id="chk-web-chrome-autosync" />
+          <span>Auto-grab browser logins whenever Browser opens</span>
+        </label>
+        <div class="web-chrome-actions" style="gap:8px; flex-wrap:wrap;">
+          <button type="button" class="mini-btn web-chrome-primary" id="btn-web-chrome-import">Import Browser Logins</button>
+          <button type="button" class="mini-btn" id="btn-web-autofill-settings" title="Enable Proton Pass / iCloud Passwords in macOS AutoFill for native right-click &amp; Edit → AutoFill inside SpareMonitor">Proton Pass / AutoFill…</button>
+        </div>
+        <div class="web-plugin-note" style="margin-top:8px;">Tip: Turn on <strong>Proton Pass</strong> in macOS AutoFill &amp; Passwords to right-click → <strong>AutoFill</strong> in any login field here, or click <strong id="web-autofill-tip-browser">Browser ↗</strong> (⌘⇧O) to pop out an exact pane-sized window for full card &amp; extension autofill.</div>
+        <div class="web-chrome-status" id="web-chrome-status" role="status" aria-live="polite"></div>
+        <div class="web-chrome-foot">
+          <button type="button" class="web-chrome-link" id="btn-web-google-signin">Or sign in directly at Google →</button>
+          <button type="button" class="web-chrome-link danger" id="btn-web-chrome-clear">Sign out all sites</button>
+        </div>
+      </div>
+    </div>
+    <div class="iphone-shell" id="web-device-shell">
+      <span class="iphone-btn-action" aria-hidden="true"></span>
+      <span class="iphone-btn-vol-up" aria-hidden="true"></span>
+      <span class="iphone-btn-vol-dn" aria-hidden="true"></span>
+      <span class="iphone-btn-power" aria-hidden="true"></span>
+      <div class="iphone-screen" id="web-iphone-screen">
+        <div class="iphone-statusbar" aria-hidden="true">
+          <span class="ios-time" id="ios-status-time">9:41</span>
+          <div class="iphone-island"><span class="iphone-lens"></span></div>
+          <span class="ios-indicators">
+            <svg viewBox="0 0 18 12" width="16" height="11" fill="currentColor"><rect x="0.5" y="7.5" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6" rx="1"/><rect x="9.5" y="3" width="3" height="8.5" rx="1"/><rect x="14" y="0.5" width="3" height="11" rx="1"/></svg>
+            <svg viewBox="0 0 16 12" width="14" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0"/><path d="M4.2 7a5.6 5.6 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg viewBox="0 0 25 12" width="22" height="11" fill="none"><rect x="0.8" y="0.8" width="20.4" height="10.4" rx="3" stroke="currentColor" stroke-width="1.3" opacity="0.55"/><rect x="2.6" y="2.6" width="16.8" height="6.8" rx="1.6" fill="currentColor"/><path d="M22.8 4.2v3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/></svg>
+          </span>
+        </div>
+        <div class="web-native-viewport" id="web-native-viewport">
+          <iframe id="web-fallback-iframe" class="web-fallback-iframe" title="Browser Viewport" sandbox="allow-scripts allow-forms allow-popups" allow="camera; microphone; autoplay; clipboard-read; clipboard-write" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <div class="web-fallback-banner" id="web-fallback-banner" style="display:none;">
+            <span>Running in web-frame fallback — reopen <strong>SpareMonitor</strong> once to activate native Safari/WebKit logins for GitHub, X &amp; Google (or click <strong id="web-fallback-browser-name">Browser ↗</strong>).</span>
+          </div>
+        </div>
+        <div class="iphone-home-area" aria-hidden="true"><div class="iphone-home-bar"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="preview-resize-edge edge-n" data-w-resize="n" title="Drag edge to resize height (double-click to auto-fit)"></div>
+  <div class="preview-resize-edge edge-w" data-w-resize="w" title="Drag edge to resize width (double-click to auto-fill)"></div>
+  <div class="preview-resize-edge edge-e" data-w-resize="e" title="Drag edge to resize width (double-click to auto-fill)"></div>
+  <div class="preview-resize-edge edge-s" data-w-resize="s" title="Drag edge to resize height (double-click to auto-fit)"></div>
+  <div class="preview-resize-corner corner-nw" data-w-resize="nw" title="Drag diagonally to resize &amp; scale (double-click to reset)"></div>
+  <div class="preview-resize-corner corner-ne" data-w-resize="ne" title="Drag diagonally to resize &amp; scale (double-click to reset)"></div>
+  <div class="preview-resize-corner corner-sw" data-w-resize="sw" title="Drag diagonally to resize &amp; scale (double-click to reset)"></div>
+  <div class="preview-resize-corner corner-se" data-w-resize="se" title="Drag diagonally to resize &amp; scale (double-click to reset)"></div>
+</section>
+
+<aside id="drawer" class="peek-window" aria-hidden="true">
+  <div class="drawer-resizer" id="drawer-resizer" title="Drag to resize"></div>
+  <div class="drawer-head">
+    <div class="drawer-head-top" id="drawer-head-top">
+      <div class="drawer-head-title-wrap">
+        <h2 class="drawer-title" id="d-title"></h2>
+        <div class="drawer-pills" id="d-pills"></div>
+      </div>
+      <div class="drawer-head-controls" id="drawer-head-controls">
+        <div class="drawer-head-primary-actions" id="drawer-head-action-row">
+          <button type="button" class="drawer-back-orb" id="btn-back-drawer" title="Go back" aria-label="Go back to previous bubble" style="display:none;">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.5 5.2L5.5 10L10.5 14.8" />
+              <path d="M6.2 10H15" />
+            </svg>
+          </button>
+          <div class="mode-switch" id="d-mode-switch" style="display:none;">
+            <button class="mode-btn active" id="btn-mode-simple">simple</button>
+            <button class="mode-btn" id="btn-mode-read">full md</button>
+            <button class="mode-btn" id="btn-mode-edit">edit</button>
+          </div>
+          <button type="button" class="drawer-jump-btn" id="btn-jump-editor" style="display:none;" title="Jump straight to this chat in your code editor" aria-label="Jump to code editor">
+            <span class="drawer-jump-label drawer-label-full">jump to</span>
+            <span class="drawer-jump-label drawer-label-short" aria-hidden="true">jump</span>
+            <span class="drawer-jump-logo" id="btn-jump-editor-logo" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="drawer-done-btn" id="btn-done-chat" style="display:none;" title="Done with this chat: clears it from Active Threads and the canvas (Undo in the toast)" aria-label="Done with this chat">
+            <svg class="drawer-btn-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.8 9.4l3.4 3.4 7-7.4" />
+            </svg>
+            <span class="drawer-label-full">done with chat</span>
+            <span class="drawer-label-short" aria-hidden="true">done</span>
+          </button>
+          <button type="button" class="drawer-skip-btn" id="btn-skip-chat" style="display:none;" title="Skip this chat for now: moves it to the back of your rotation without clearing it" aria-label="Skip this chat">
+            <svg class="drawer-btn-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.2 4.8L10.4 9l-6.2 4.2V4.8Z" />
+              <path d="M13.6 4.8v8.4" />
+            </svg>
+            <span class="drawer-label-full">skip chat</span>
+            <span class="drawer-label-short" aria-hidden="true">skip</span>
+          </button>
+        </div>
+        <div class="drawer-head-actions">
+          <button type="button" class="drawer-zoom-pill" id="btn-drawer-zoom-reset" style="display:none;" title="Right pane zoom (⌃− / ⌃+ · Click or ⌃0 to reset to 85%)" aria-label="Reset right pane zoom to 85%">85%</button>
+          <button type="button" class="icon-btn drawer-lock-btn" id="btn-lock-drawer" title="Lock pane so background chats queue instead of switching (L or ⌘⇧L)" aria-label="Lock right pane" aria-pressed="false">
+            <svg class="lock-svg-unlocked" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="8" width="11" height="7.5" rx="2.2" />
+              <path d="M6.2 8V5.6a2.8 2.8 0 0 1 5.3-1.2" />
+            </svg>
+            <svg class="lock-svg-locked" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="8" width="11" height="7.5" rx="2.2" />
+              <path d="M6.2 8V5.6a2.8 2.8 0 0 1 5.6 0V8" />
+              <circle cx="9" cy="11.8" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <button class="icon-btn" id="btn-wide-drawer" title="Toggle wide reader" aria-label="Toggle wide reader">⤢</button>
+          <button class="icon-btn" id="btn-close-drawer" title="Hide right pane" aria-label="Hide right pane">
+            <svg class="drawer-hide-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/>
+              <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/>
+              <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/>
+              <path d="m2 2 20 20"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <p class="drawer-sub" id="d-sub"></p>
+    <div class="drawer-finder-row" id="d-finder-row" style="display:none;"></div>
+    <div class="doc-search-bar" id="doc-search-bar">
+      <svg class="doc-search-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14"/></svg>
+      <input type="text" id="doc-search-input" class="doc-search-input" placeholder="Search doc, topics, quotes… (⌘F)" autocomplete="off" spellcheck="false" />
+      <span class="doc-search-count" id="doc-search-count"></span>
+      <button type="button" class="doc-search-btn" id="doc-search-prev" title="Previous match (⇧↵)" aria-label="Previous match" style="display:none;">↑</button>
+      <button type="button" class="doc-search-btn" id="doc-search-next" title="Next match (↵)" aria-label="Next match" style="display:none;">↓</button>
+      <button type="button" class="doc-search-btn" id="doc-search-clear" title="Clear search (Esc)" aria-label="Clear search" style="display:none;">×</button>
+    </div>
+  </div>
+  <div class="drawer-body" id="d-body"></div>
+  <div class="ai-prompt-dock" id="ai-prompt-dock">
+    <div class="ai-reply-box" id="ai-reply-box"></div>
+    <form class="ai-prompt-form" id="ai-prompt-form">
+      <div class="ai-ctx-row" id="ai-ctx-row" style="display:none;">
+        <div class="dock-route-switch" id="dock-route-switch" style="display:none;">
+          <button type="button" class="dock-route-btn active" id="btn-route-chat">Send to Chat</button>
+          <button type="button" class="dock-route-btn" id="btn-route-doc">Ask / Edit MD</button>
+        </div>
+      </div>
+      <div class="exp-ac-wrap" id="exp-ac-wrap" style="display:none;"></div>
+      <div class="empty-new-chat-bar" id="empty-new-chat-bar" aria-label="New chat target">
+        <button type="button" class="empty-new-chat-agent" id="btn-empty-new-chat-agent" title="Click to switch target agent">
+          <img class="empty-new-chat-agent-ico" id="empty-new-chat-agent-ico" src="/logos/antigravity.png" alt="Antigravity" width="14" height="14" decoding="async" />
+          <span id="empty-new-chat-agent-label">Antigravity</span>
+        </button>
+        <span class="empty-new-chat-repo-wrap" id="empty-new-chat-repo-wrap">
+          <span class="empty-new-chat-repo-label" id="empty-new-chat-repo-label" aria-hidden="true"></span>
+          <select class="empty-new-chat-repo" id="empty-new-chat-repo" aria-label="Target workspace"></select>
+        </span>
+      </div>
+      <div class="ai-input-row" id="ai-input-row">
+        <div class="ai-drop-overlay" id="ai-drop-overlay" aria-hidden="true">
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3" width="13.6" height="12" rx="2.4"/><circle cx="6.5" cy="7.2" r="1.3"/><path d="M2.6 12.8l3.7-3.4a1.2 1.2 0 0 1 1.65.02l2.55 2.45 2.05-1.92a1.1 1.1 0 0 1 1.52.02l1.35 1.33"/></svg>
+          <span>Drop image to attach</span>
+        </div>
+        <div class="ai-attach-tray" id="ai-attach-tray" style="display:none;" aria-label="Attached images"></div>
+        <textarea id="ai-prompt-input" rows="3" placeholder="Ask or edit this doc with its related context…" autocomplete="off"></textarea>
+        <div class="ai-input-actions">
+          <div class="ai-input-left">
+            <button type="button" class="ai-attach-btn" id="btn-ai-attach-img" title="Drop, paste (⌘V), or click to attach images" aria-label="Attach images">
+              <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3.2" width="12.2" height="11.6" rx="2.3"/><circle cx="6.2" cy="7.2" r="1.15"/><path d="M2.6 12.6l3.3-3.05a1.1 1.1 0 0 1 1.5.02l2.15 2.05 1.75-1.62a1 1 0 0 1 1.38.02l1.52 1.48"/><path d="M14.8 2.2v3.6M13 4h3.6"/></svg>
+            </button>
+            <input type="file" id="ai-image-file-input" accept="image/*" multiple style="display:none;" tabindex="-1" />
+            <button type="button" class="ai-dictate-btn" id="btn-ai-dictate" title="Dictate (⌥V) · On-Device Native ($0) · Right-click for Voice Settings" aria-label="Voice dictation" aria-pressed="false">
+              <svg class="dictate-ico-mic" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6.5" y="2.4" width="5" height="8.2" rx="2.5" />
+                <path d="M4 8.6a5 5 0 0 0 10 0" />
+                <path d="M9 13.6v2.2M6.8 15.8h4.4" />
+              </svg>
+              <svg class="dictate-ico-stop" viewBox="0 0 18 18" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <rect x="4.5" y="4.5" width="9" height="9" rx="2.2" />
+              </svg>
+            </button>
+            <div class="ai-dictate-status" id="ai-dictate-status" aria-live="polite" aria-hidden="true">
+              <span class="ai-dictate-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ai-dictate-label" id="ai-dictate-label">Listening</span>
+              <button type="button" class="ai-dictate-action" id="btn-ai-dictate-settings" style="display:none;">Voice Settings</button>
+            </div>
+          </div>
+          <div class="ai-input-btns">
+            <button type="button" class="exp-enhance-btn" id="btn-exp-enhance" style="display:none;" title="Sharpen your rough note using thread + repo context (Tab)">tab ⇥ enhance</button>
+            <button type="submit" class="ai-send-btn" id="ai-send-btn">ask</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </div>
+  <div class="drawer-foot" id="drawer-foot" style="display:none;">
+    <div class="status-group" id="d-status-group"></div>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <button class="mini-btn danger" id="btn-delete">Pop</button>
+    </div>
+  </div>
+</aside>
+
+<div class="bottom-dock">
+  <div class="color-legend" aria-label="Unified semantic color key">
+    <span class="leg-item"><span class="leg-dot" style="background:var(--presence-fill);border:1px solid var(--presence-border)"></span>Open</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-now-solid)"></span>Decide / Now</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-growth-solid)"></span>Shipped / Live</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-chat-solid)"></span>Chat</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-platform-solid)"></span>Specs</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-guardrail-solid)"></span>Rules</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--c-thesis-solid);border:1px solid var(--border-strong)"></span>North Star</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--repo-hub-dot, #1e2026); box-shadow:0 0 0 1px rgba(128,128,128,0.35)"></span>Repo</span>
+  </div>
+  <div class="bottom-hint">
+    <span><span class="kbd">⌘B</span> web</span>
+    <span><span class="kbd">F</span> fit</span>
+    <span><span class="kbd">⌘S</span> save</span>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <form class="modal" id="spark-form">
+    <h3 id="modal-title">Pop a new thought bubble</h3>
+    <input type="hidden" id="f-parent" value="" />
+    <div class="field">
+      <label for="f-title">Title</label>
+      <input id="f-title" placeholder="e.g. Creator Leaderboard" required />
+    </div>
+    <div class="field">
+      <label for="f-subtitle">Why it matters (shown inside bubble)</label>
+      <input id="f-subtitle" placeholder="e.g. Ranks top cast converters weekly" />
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="f-cat">Neighborhood</label>
+        <select id="f-cat">
+          <option value="thesis">Thesis / North Star</option>
+          <option value="growth">Growth &amp; Clips</option>
+          <option value="now">Now &amp; Roadmap</option>
+          <option value="platform">Platform &amp; Specs</option>
+          <option value="product">Product &amp; Guides</option>
+          <option value="guardrail">Guardrail</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-size">Size</label>
+        <select id="f-size">
+          <option value="lg">Large (Anchor)</option>
+          <option value="md" selected>Medium</option>
+          <option value="sm">Small (Satellite)</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="f-summary">Details / Context</label>
+      <textarea id="f-summary" placeholder="What's the core idea or consequence?"></textarea>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="tool-btn" id="btn-cancel-modal">Cancel</button>
+      <button type="submit" class="tool-btn primary">Pop onto board</button>
+    </div>
+  </form>
+</div>
+
+<div class="modal-backdrop" id="board-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="board-modal-title">
+  <form class="modal" id="board-form">
+    <h3 id="board-modal-title">Create a new board</h3>
+    <div class="field">
+      <label for="bf-title">Board Name</label>
+      <input id="bf-title" placeholder="e.g. SpareMonitor Product" required />
+    </div>
+    <div class="field">
+      <label for="bf-workspace">Workspace Path (optional, auto-pops startup .md files)</label>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input id="bf-workspace" placeholder="~/repos/my-project" style="flex:1; min-width:0;" />
+        <button type="button" class="btn-browse-folder" id="btn-bf-browse">Browse…</button>
+      </div>
+    </div>
+    <label class="checkbox-row" for="bf-autopop">
+      <input type="checkbox" id="bf-autopop" checked />
+      <span>Auto-pop important startup <code>.md</code> files onto this board</span>
+    </label>
+    <div id="bf-error" class="agent-connect-status is-error" role="alert" style="display:none; margin-top:4px; white-space:normal;"></div>
+    <div class="modal-actions">
+      <button type="button" class="tool-btn" id="btn-cancel-board-modal">Cancel</button>
+      <button type="submit" class="tool-btn primary">Create board</button>
+    </div>
+  </form>
+</div>
+
+<div class="modal-backdrop ob-backdrop" id="onboarding-backdrop" role="dialog" aria-modal="true" aria-labelledby="ob-title" aria-hidden="true">
+  <div class="ob-modal" id="onboarding-modal">
+    <div class="ob-head">
+      <div class="ob-brand-row">
+        <div class="ob-logo-tile" aria-hidden="true">
+          <svg viewBox="6 4 84 79" width="24" height="22" fill="none">
+            <defs>
+              <clipPath id="sm-ob-ch">
+                <path d="M31.4 45.2L33.6 37.5C34.5 34.5 35.9 32.2 37.67 30.64C44.76 23.76 52.39 17.36 60.88 12.27C66.96 8.74 73.63 5.51 80.80 5.38C85.20 4.73 88.70 10.16 85.48 13.59C78.22 22.88 69.30 30.79 59.56 37.39C49.98 43.83 39.54 49.08 28.46 52.35L27.98 50.72C38.89 47.50 49.18 42.32 58.61 35.98C68.20 29.48 76.99 21.70 84.14 12.55C86.48 10.14 83.82 6.54 80.80 7.08C73.94 7.22 67.57 10.36 61.75 13.73C53.38 18.75 45.85 25.07 38.86 31.86L35.6 42.2L31.4 45.2Z"/>
+              </clipPath>
+              <mask id="sm-ob-slit" maskUnits="userSpaceOnUse" x="0" y="0" width="92" height="60">
+                <rect width="92" height="60" fill="#FFFFFF"/>
+                <path d="M50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55L70.5 19.0C64.6 21.1 57.6 24.9 50.5 29.2Z" fill="#000000"/>
+              </mask>
+            </defs>
+            <g transform="scale(1 1.5167)">
+              <g clip-path="url(#sm-ob-ch)">
+                <path d="M32.4 41.8L33.2 37.2C34.1 34.2 35.4 31.8 37.23 30.19C44.36 23.28 52.03 16.84 60.56 11.73C66.74 8.14 73.52 4.87 80.80 4.75C85.70 4.07 89.52 10.17 85.98 13.97C78.68 23.32 69.70 31.28 59.91 37.91C50.28 44.39 39.78 49.67 28.63 52.96C39.70 49.50 50.11 44.09 59.64 37.51C69.29 30.79 78.11 22.78 85.40 13.53C88.57 10.16 85.12 4.84 80.80 5.48C73.65 5.61 67.00 8.84 60.94 12.36C52.44 17.41 44.91 23.94 37.88 30.85C36.3 33.2 35.0 35.4 33.9 38.4L32.4 41.8Z" fill="currentColor" opacity="0.65"/>
+              </g>
+              <path d="M8 50L15.5 21H25.2L30.8 27.9C32.5 30.0 34.4 31.0 36.78 29.72C43.98 22.83 51.81 16.54 60.37 11.41C66.60 7.79 73.45 4.50 80.80 4.38C86.00 3.68 90.00 10.17 86.28 14.20C78.96 23.59 69.85 31.45 59.95 37.97C50.24 44.29 39.67 49.38 28.47 52.41L28.45 52.34C39.53 49.06 49.97 43.81 59.55 37.38C69.28 30.78 78.20 22.87 85.46 13.58C88.67 10.16 85.18 4.75 80.80 5.40C73.64 5.53 66.97 8.76 60.89 12.29C52.40 17.37 44.77 23.78 37.68 30.65C35.9 32.2 34.5 34.5 33.6 37.5L31.4 45.2C24.2 50.2 16.5 52.5 8 50ZM22.8 30.2L19.5 43.2C23.4 42.2 27.6 39.8 31.2 36.8L22.8 30.2Z" fill-rule="evenodd" fill="currentColor"/>
+              <path d="M28 50.8C48.5 44.8 70.5 30.2 84.2 12.6C86.2 10.0 84.8 7.0 80.8 7.0C70.2 7.0 54.5 16.5 38.8 31.8L35.6 42.2C43.5 34.5 50.5 29.2 50.5 29.2C57.4 24.0 64.6 18.6 71.1 16.5C72.35 16.1 72.65 17.05 71.65 18.55C65.0 28.6 50.4 41.0 28 50.8Z" fill="currentColor"/>
+              <g mask="url(#sm-ob-slit)">
+                <path d="M36.5 43.8C50.2 37.2 63.4 27.4 71.4 18.2C72.6 16.8 71.6 15.2 69.2 15.6C62.0 16.8 50.5 23.8 39.8 34.2L36.5 43.8Z" fill="currentColor" opacity="0.6"/>
+                <path d="M41.8 39.2C50.8 34.4 59.2 28.0 64.4 22.0C65.1 21.1 64.4 20.1 62.8 20.5C57.8 21.6 50.2 26.2 43.4 33.0L41.8 39.2Z" fill="currentColor" opacity="0.32"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="ob-brand-meta">
+          <div class="ob-title-line">
+            <h2 id="ob-title">SpareMonitor Setup &amp; Permissions</h2>
+            <span class="ob-local-chip">100% Local · 127.0.0.1</span>
+          </div>
+          <p class="ob-subtitle">Keep Screen 1 pure for code and chat. Here is everything SpareMonitor reads, wires, and asks macOS for.</p>
+        </div>
+      </div>
+      <button type="button" class="ob-skip-btn" id="btn-ob-skip" title="Skip setup (Esc) — reopen anytime in Settings → Workspace">Skip setup</button>
+    </div>
+
+    <div class="ob-stepper" role="tablist" aria-label="Onboarding steps">
+      <button type="button" class="ob-step-tab is-active" data-ob-step="0" role="tab" aria-selected="true" id="ob-tab-0" aria-controls="ob-pane-0">
+        <span class="ob-step-num">1</span>
+        <span class="ob-step-lbl">How It Works &amp; Privacy</span>
+      </button>
+      <button type="button" class="ob-step-tab" data-ob-step="1" role="tab" aria-selected="false" id="ob-tab-1" aria-controls="ob-pane-1">
+        <span class="ob-step-num">2</span>
+        <span class="ob-step-lbl">Connect Agents</span>
+      </button>
+      <button type="button" class="ob-step-tab" data-ob-step="2" role="tab" aria-selected="false" id="ob-tab-2" aria-controls="ob-pane-2">
+        <span class="ob-step-num">3</span>
+        <span class="ob-step-lbl">macOS Permissions</span>
+      </button>
+      <button type="button" class="ob-step-tab" data-ob-step="3" role="tab" aria-selected="false" id="ob-tab-3" aria-controls="ob-pane-3">
+        <span class="ob-step-num">4</span>
+        <span class="ob-step-lbl">AI &amp; Voice</span>
+      </button>
+    </div>
+
+    <div class="ob-body">
+      <!-- STEP 1: How It Works, Local Privacy Pledge & Workspace Folder -->
+      <section class="ob-pane is-active" id="ob-pane-0" data-ob-pane="0" role="tabpanel" aria-labelledby="ob-tab-0">
+        <div class="ob-hero-split">
+          <div class="ob-pledge-grid">
+            <div class="ob-pledge-card">
+              <div class="ob-pledge-ico" aria-hidden="true">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="12" height="8" rx="2"/><path d="M5.5 8V5.5a3.5 3.5 0 0 1 7 0V8"/></svg>
+              </div>
+              <div>
+                <strong>Zero Cloud Servers · Zero Accounts</strong>
+                <span>Runs strictly on your Mac (<code>127.0.0.1</code>). Your code, repo <code>.md</code> files, and local agent transcripts never leave your machine.</span>
+              </div>
+            </div>
+            <div class="ob-pledge-card">
+              <div class="ob-pledge-ico" aria-hidden="true">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.8h6.8L14.5 6.5V15a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15V4.3A1.5 1.5 0 0 1 4 2.8z"/><path d="M10.5 2.8v4h4"/><path d="M5.5 10.5h7M5.5 13.2h4.8"/></svg>
+              </div>
+              <div>
+                <strong>Plain Markdown on Disk — Zero Lock-In</strong>
+                <span>Reads and saves standard <code>.md</code> files directly inside your repo folders, summarizing long agent specs in plain English on top.</span>
+              </div>
+            </div>
+            <div class="ob-pledge-card">
+              <div class="ob-pledge-ico" aria-hidden="true">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.2l5.8 2.4v4.3c0 3.7-2.4 6.2-5.8 7.3-3.4-1.1-5.8-3.6-5.8-7.3V4.6L9 2.2z"/><path d="M6.6 9.2l1.6 1.6 3.3-3.4"/></svg>
+              </div>
+              <div>
+                <strong>Hard Browser Safety Walls</strong>
+                <span>Built-in WebKit Co-Pilot browser automatically yields to you on passwords, 2FA, CAPTCHAs, and payment fields, with a 1-click <strong>Read-Only</strong> lock.</span>
+              </div>
+            </div>
+          </div>
+          <div class="ob-video-slot" id="ob-video-slot" style="display:none;"></div>
+        </div>
+
+        <div class="ob-workspace-box">
+          <div class="ob-workspace-meta">
+            <strong>Watched Project Folders</strong>
+            <span id="ob-workspaces-desc">Detecting active git repos and Markdown folders…</span>
+            <small>macOS only prompts for folder access if you pick a project inside <code>~/Documents</code> or <code>~/Desktop</code>.</small>
+          </div>
+          <button type="button" class="btn-browse-folder" id="btn-ob-pick-folder">Add Project Folder…</button>
+        </div>
+      </section>
+
+      <!-- STEP 2: Connect Local Coding Agents (Transparent Config Disclosure) -->
+      <section class="ob-pane" id="ob-pane-1" data-ob-pane="1" role="tabpanel" aria-labelledby="ob-tab-1" hidden>
+        <div class="ob-sec-intro">
+          <h3>Stop agents from popping stray browser windows on Screen 1</h3>
+          <p>Connecting wires the <code>sparemonitor</code> MCP server, CLI shim, and a reversible browser rule into your installed coding agents so new <code>localhost</code> previews, HTML builds, and <code>.md</code> edits land live on Screen 2.</p>
+        </div>
+        <div class="agent-connect-list ob-agent-list" id="ob-agent-list"></div>
+        <div class="ob-agent-bar">
+          <div class="first-run-actions">
+            <button type="button" class="is-primary" id="btn-ob-connect-agents">Connect All Detected</button>
+            <button type="button" id="btn-ob-disconnect-agents" title="Cleanly remove SpareMonitor MCP entries, hooks, and managed rule blocks">Remove Wiring</button>
+            <span class="agent-connect-status" id="ob-agent-feedback" role="status" aria-live="polite" style="display:none;"></span>
+          </div>
+        </div>
+        <details class="ob-files-disclosure" id="ob-files-disclosure">
+          <summary>See exact config files touched (idempotent &amp; 1-click reversible)</summary>
+          <div class="ob-files-list" id="ob-files-list"></div>
+        </details>
+      </section>
+
+      <!-- STEP 3: macOS Permissions (Why Each Exists — All Optional) -->
+      <section class="ob-pane" id="ob-pane-2" data-ob-pane="2" role="tabpanel" aria-labelledby="ob-tab-2" hidden>
+        <div class="ob-sec-intro">
+          <h3>macOS permissions — what each one unlocks</h3>
+          <p>Every permission below is optional. SpareMonitor never requests macOS access behind your back — enable only what fits your workflow, and status pills update live as you grant them.</p>
+        </div>
+        <div class="ob-perm-list">
+          <div class="ob-perm-card" id="ob-card-ax">
+            <div class="ob-perm-main">
+              <div class="ob-perm-title-row">
+                <strong>1. Accessibility &amp; Editor Automation</strong>
+                <span class="agent-connect-status is-pending" id="ob-status-ax" data-status="pending">Recommended</span>
+              </div>
+              <p>Lets 1-click <strong>Next Prompt Picks</strong> and replies paste and submit directly into Cursor, Antigravity, VS Code, and Devin, and clears unread dots. <em>Without this, replies copy safely to your clipboard (press <code>⌘V ↵</code>).</em></p>
+            </div>
+            <div class="ob-perm-side">
+              <button type="button" class="btn-browse-folder" id="btn-ob-grant-ax">Open Accessibility…</button>
+            </div>
+          </div>
+
+          <div class="ob-perm-card" id="ob-card-keychain">
+            <div class="ob-perm-main">
+              <div class="ob-perm-title-row">
+                <strong>2. Browser Login Sync (macOS Keychain)</strong>
+                <span class="agent-connect-status" id="ob-status-keychain">Optional</span>
+              </div>
+              <p id="ob-desc-keychain">Locally imports active cookies from Chrome, Arc, Brave, or Edge into SpareMonitor's WebKit browser so you stay signed in to GitHub, X, and dev tools. <em>macOS Keychain prompts once for Safe Storage — click <strong>Always Allow</strong> if you opt in. Zero cookies leave your Mac.</em></p>
+            </div>
+            <div class="ob-perm-side">
+              <button type="button" class="btn-browse-folder" id="btn-ob-sync-chrome">Sync Browser Logins…</button>
+            </div>
+          </div>
+
+          <div class="ob-perm-card" id="ob-card-voice">
+            <div class="ob-perm-main">
+              <div class="ob-perm-title-row">
+                <strong>3. Push-to-Talk Voice (Microphone &amp; Speech)</strong>
+                <span class="agent-connect-status" id="ob-status-voice">Optional</span>
+              </div>
+              <p>Hold <code>⌃⌥Space</code> or click the mic button to dictate replies and jump across boards hands-free using Apple's <code>$0</code> on-device Speech Recognition. <em>Prompts once for Microphone and Speech Recognition.</em></p>
+            </div>
+            <div class="ob-perm-side">
+              <button type="button" class="btn-browse-folder" id="btn-ob-grant-voice">Enable Voice Access</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 4: AI Brain & Local Vault (Ollama $0 + Optional BYOK) -->
+      <section class="ob-pane" id="ob-pane-3" data-ob-pane="3" role="tabpanel" aria-labelledby="ob-tab-3" hidden>
+        <div class="ob-sec-intro">
+          <h3>Free local summaries out of the box — optional key for sharper Next Prompts</h3>
+          <p>SpareMonitor works immediately with zero API keys. Background summaries run locally for <code>$0</code>, while plugging in your own key puts a frontier model specifically on <strong>Next Prompt Picks</strong> and <strong>Tab-Enhance</strong>.</p>
+        </div>
+
+        <div class="ob-ai-cards">
+          <div class="ob-perm-card is-compact" id="ob-card-ollama">
+            <div class="ob-perm-main">
+              <div class="ob-perm-title-row">
+                <strong>Local Background Brain</strong>
+                <span class="agent-connect-status is-connected" id="ob-status-ollama" data-status="connected">Active ($0 Local)</span>
+              </div>
+              <p id="ob-desc-ollama">Checking local Ollama on <code>127.0.0.1:11434</code>…</p>
+            </div>
+          </div>
+
+          <div class="ob-byok-box">
+            <div class="ob-perm-title-row">
+              <strong>Optional: Bring Your Own Key for Next Prompt Picks</strong>
+              <span class="ai-cfg-vault-pill">Local Vault · 0600</span>
+            </div>
+            <p>Stored strictly on your Mac in <code>~/.mindboard</code> with owner-only <code>0600</code> permissions and sent directly to your chosen provider with zero markup.</p>
+            <div class="ob-byok-controls">
+              <select class="ai-input ai-select" id="ob-byok-provider" aria-label="AI Provider">
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="custom">OpenRouter / Custom</option>
+              </select>
+              <input type="password" class="ai-input ob-byok-input" id="ob-byok-key" placeholder="Paste API key (optional)…" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn-browse-folder" id="btn-ob-save-key">Save Key</button>
+            </div>
+            <div class="ob-byok-foot">
+              <span class="ob-byok-saved" id="ob-byok-feedback">No cloud API key required — skip anytime.</span>
+              <button type="button" class="ob-link-btn" id="btn-ob-open-ai-studio">Open Full AI &amp; Voice Studio →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="ob-foot">
+      <div class="ob-foot-meta">
+        <span id="ob-step-counter">Step 1 of 4</span>
+        <span class="ob-foot-dot" aria-hidden="true">·</span>
+        <span>Reopen anytime in <strong>Settings → Workspace</strong></span>
+      </div>
+      <div class="ob-foot-actions">
+        <button type="button" class="btn-browse-folder" id="btn-ob-back" hidden>Back</button>
+        <button type="button" class="btn-browse-folder is-primary" id="btn-ob-next">Continue</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="voice-hud" class="voice-hud" aria-live="polite" aria-hidden="true">
+  <span class="voice-hud-dot"></span>
+  <span class="voice-hud-text" id="voice-hud-text">Listening…</span>
+  <span class="voice-hud-action" id="voice-hud-action"></span>
+  <form class="voice-hud-form" id="voice-hud-form">
+    <input type="text" id="voice-hud-input" class="voice-hud-input" placeholder='Dictate or type: "open threads", "lock pane"…' autocomplete="off" spellcheck="false" />
+    <button type="submit" class="voice-hud-go">Go</button>
+    <button type="button" class="voice-hud-close" id="voice-hud-close" title="Cancel (Esc)" aria-label="Close voice command bar">×</button>
+  </form>
+</div>
+
+<script src="/app.js?v=51"></script>
+</body>
+</html>
