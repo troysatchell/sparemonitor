@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
+from mindboard import __version__
 from mindboard.ai_config import (
     is_allowed_custom_endpoint_url,
     is_allowed_ollama_url,
@@ -144,7 +145,7 @@ class TestSecurityGatesHTTP(unittest.TestCase):
         self.assertEqual(status_ok, 200)
         data = json.loads(body_ok.decode("utf-8"))
         self.assertEqual(data["service"], "sparemonitor")
-        self.assertEqual(data["version"], "1.0.0")
+        self.assertEqual(data["version"], __version__)
 
     def test_cross_origin_and_sec_fetch_site_rejected(self) -> None:
         # Cross-origin GET -> 403
@@ -434,7 +435,7 @@ class TestSecurityGatesHTTP(unittest.TestCase):
         health = json.loads(body_h.decode("utf-8"))
         self.assertTrue(health["ok"])
         self.assertEqual(health["service"], "sparemonitor")
-        self.assertEqual(health["version"], "1.0.0")
+        self.assertEqual(health["version"], __version__)
 
     def test_workspace_root_jail_rejects_broad_dot_and_missing_dirs(self) -> None:
         bad_roots = [

@@ -810,7 +810,7 @@ def _call_ollama(
         "model": model,
         "stream": False,
         "think": False,
-        "keep_alive": "30m",
+        "keep_alive": "2m",
         "options": {"temperature": 0.2, "num_predict": max_tokens},
         "messages": [
             {"role": "system", "content": system},
@@ -4052,7 +4052,7 @@ def synthesize_active_turn_fused(
                             "model": model_ov or api_key,
                             "stream": True,
                             "think": False,
-                            "keep_alive": "30m",
+                            "keep_alive": "2m",
                             "options": ol_opts,
                             "messages": [
                                 {"role": "system", "content": sys_prompt},

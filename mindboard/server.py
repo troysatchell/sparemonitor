@@ -3316,8 +3316,17 @@ def make_server(
                     ctype = "text/css; charset=utf-8"
                 elif suffix == ".mp4":
                     ctype = "video/mp4"
-                file_size = target.stat().st_size
+                st = target.stat()
+                file_size = st.st_size
+                etag = f'"{st.st_mtime_ns:x}-{file_size:x}"'
+                cache_hdr = "private, max-age=3600" if (qs.get("v") or [""])[0].strip() else "private, no-cache"
                 range_hdr = self.headers.get("Range")
+                if not range_hdr and (self.headers.get("If-None-Match") or "").strip() == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", cache_hdr)
+                    self.end_headers()
+                    return
                 if range_hdr and range_hdr.startswith("bytes="):
                     try:
                         spec = range_hdr.removeprefix("bytes=").split(",")[0].strip()
@@ -3337,7 +3346,8 @@ def make_server(
                         self.send_header("Accept-Ranges", "bytes")
                         self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
                         self.send_header("Content-Length", str(len(chunk)))
-                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", cache_hdr)
                         self.end_headers()
                         self.wfile.write(chunk)
                         return
@@ -3350,7 +3360,8 @@ def make_server(
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache_hdr)
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -3474,8 +3485,17 @@ def make_server(
                     ".webm": "video/webm",
                 }
                 ctype = ctype_map.get(ext) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-                file_size = target.stat().st_size
+                st = target.stat()
+                file_size = st.st_size
+                etag = f'"{st.st_mtime_ns:x}-{file_size:x}"'
+                cache_hdr = "private, max-age=3600" if (qs.get("v") or [""])[0].strip() else "private, no-cache"
                 range_hdr = (self.headers.get("Range") or "").strip()
+                if not range_hdr.startswith("bytes=") and (self.headers.get("If-None-Match") or "").strip() == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", cache_hdr)
+                    self.end_headers()
+                    return
                 if range_hdr.startswith("bytes="):
                     try:
                         spec = range_hdr[6:].split(",", 1)[0].strip()
@@ -3499,7 +3519,8 @@ def make_server(
                         self.send_header("Accept-Ranges", "bytes")
                         self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
                         self.send_header("Content-Length", str(length))
-                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", cache_hdr)
                         self.end_headers()
                         with target.open("rb") as fh:
                             fh.seek(start)
@@ -3517,7 +3538,8 @@ def make_server(
                 self.send_header("Content-Type", ctype)
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Content-Length", str(file_size))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache_hdr)
                 self.end_headers()
                 with target.open("rb") as fh:
                     while True:

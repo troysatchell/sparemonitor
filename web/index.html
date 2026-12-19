@@ -1452,6 +1452,23 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
     <button type="button" class="icon-btn web-nav-btn web-chrome-btn" id="btn-web-chrome" title="Logged out — click to sign in with your Chrome profile" aria-label="Chrome profile: logged out">
       <svg class="web-chrome-person-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="5.1" r="2.7"/><path d="M2.8 13.7c.6-2.6 2.6-3.8 5.2-3.8s4.6 1.2 5.2 3.8"/></svg>
     </button>
+    <button type="button" class="icon-btn web-nav-btn web-downloads-btn" id="btn-web-downloads" style="display:none;" title="Downloads" aria-label="Downloads" aria-expanded="false" aria-controls="web-downloads-popover">
+      <svg class="web-dl-ring" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+        <circle class="web-dl-ring-track" cx="14" cy="14" r="12" fill="none" stroke-width="2" />
+        <circle class="web-dl-ring-fill" id="web-dl-ring-fill" cx="14" cy="14" r="12" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="75.4" stroke-dashoffset="75.4" />
+      </svg>
+      <svg class="web-dl-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4v7.8"/><path d="M4.8 7.4L8 10.6l3.2-3.2"/><path d="M3 13.2h10"/></svg>
+    </button>
+    <div class="web-downloads-popover" id="web-downloads-popover" role="dialog" aria-label="Browser downloads" aria-hidden="true">
+      <div class="web-dl-head">
+        <span class="web-dl-title">Downloads</span>
+        <div class="web-dl-head-actions">
+          <button type="button" class="mini-btn web-dl-head-btn" id="btn-web-dl-folder" title="Open Downloads folder in Finder">Finder ↗</button>
+          <button type="button" class="mini-btn web-dl-head-btn" id="btn-web-dl-clear" title="Clear finished downloads">Clear</button>
+        </div>
+      </div>
+      <div class="web-dl-list" id="web-dl-list"></div>
+    </div>
     <span class="web-nav-sep" aria-hidden="true"></span>
     <div class="web-nav-actions" id="web-nav-actions">
       <button type="button" class="mini-btn web-auto-btn active" id="btn-web-auto" style="display:none;" title="Auto-refresh localhost tab when files or chats update" aria-label="Auto-refresh localhost tab">
@@ -2072,6 +2089,6 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
   </form>
 </div>
 
-<script src="/app.js?v=51"></script>
+<script src="/app.js?v=52"></script>
 </body>
 </html>

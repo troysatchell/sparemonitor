@@ -7,4 +7,4 @@ import sys
 if ".app/Contents/" in __file__.replace("\\", "/"):
     sys.dont_write_bytecode = True
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

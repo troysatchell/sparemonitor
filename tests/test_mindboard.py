@@ -4658,6 +4658,30 @@ eval(code);
         self.assertIn("projectFolderBtn", dispatch._SWIFT_AX_DISPATCH_SRC)
         self.assertIn("searchConvBtn", dispatch._SWIFT_AX_DISPATCH_SRC)
         self.assertIn("search conversations", dispatch._SWIFT_AX_DISPATCH_SRC)
+        # Regression guards for silent Chromium AXPress no-ops, shallow chrome scan, and debounced modal search
+        self.assertIn("usedMouseToggle = true", dispatch._SWIFT_AX_DISPATCH_SRC)
+        self.assertIn("func walkChrome(", dispatch._SWIFT_AX_DISPATCH_SRC)
+        self.assertIn("hitFromSearchModal = true", dispatch._SWIFT_AX_DISPATCH_SRC)
+        self.assertIn("abs(r1.minY - r2.minY) < 2.0", dispatch._SWIFT_AX_DISPATCH_SRC)
+
+        # 2d. Dev checkout prefers source-hashed cached binary over stale /Applications/SpareMonitor.app binary
+        import hashlib
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp_cache:
+            src_hash = hashlib.sha256(dispatch._SWIFT_AX_DISPATCH_SRC.encode("utf-8")).hexdigest()[:10]
+            cached_bin = Path(tmp_cache) / f"ax_dispatch_{src_hash}"
+            cached_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+            cached_bin.chmod(0o755)
+            with patch.object(dispatch, "_AX_BIN_CACHE_DIR", Path(tmp_cache)), \
+                 patch.object(dispatch, "_find_precompiled_ax_dispatch_binary", side_effect=lambda include_installed_apps=True: Path("/Applications/SpareMonitor.app/Contents/MacOS/SpareMonitorAXDispatch") if include_installed_apps else None):
+                resolved = dispatch._ensure_ax_dispatch_binary()
+            self.assertEqual(resolved, cached_bin)
+            # Inside an installed .app bundle, sibling binary still wins without swiftc
+            bundle_bin = Path("/Applications/SpareMonitor.app/Contents/MacOS/SpareMonitorAXDispatch")
+            with patch.object(dispatch, "_AX_BIN_CACHE_DIR", Path(tmp_cache)), \
+                 patch.object(dispatch, "_find_precompiled_ax_dispatch_binary", return_value=bundle_bin):
+                resolved_bundled = dispatch._ensure_ax_dispatch_binary()
+            self.assertEqual(resolved_bundled, bundle_bin)
 
         # 3. Claude Code jumps cleanly to the running CLI host app
         with patch("mindboard.dispatch._pick_running_cli_host_app", return_value="Ghostty"), \

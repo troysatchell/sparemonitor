@@ -2736,6 +2736,17 @@ def discover_chat_markdown_docs(session: ChatSession, *, max_items: int = 6) -> 
     return deduped
 
 
+def _resolve_session_test_url(session: Any, visuals: list[dict[str, Any]] | None = None) -> str:
+    url = _extract_session_test_url(session)
+    if url:
+        return url
+    vis_list = visuals if visuals is not None else discover_chat_visuals(session, max_items=8)
+    for vis_item in vis_list:
+        if vis_item.get("kind") == "html" and vis_item.get("preview_url"):
+            return str(vis_item["preview_url"])
+    return ""
+
+
 def _session_digest_payload(
     session: ChatSession,
     *,
@@ -2754,12 +2765,7 @@ def _session_digest_payload(
     markdown_docs = discover_chat_markdown_docs(session, max_items=6)
     latest_visual_mtime = float(visuals[0]["mtime"]) if visuals else 0.0
 
-    latest_test_url = _extract_session_test_url(session)
-    if not latest_test_url:
-        for vis_item in visuals:
-            if vis_item.get("kind") == "html" and vis_item.get("preview_url"):
-                latest_test_url = str(vis_item["preview_url"])
-                break
+    latest_test_url = _resolve_session_test_url(session, visuals)
     latest_ask_raw = (last_ex.ask if last_ex and last_ex.ask else "") or (session.user_messages[-1] if session.user_messages else "")
     latest_wip = (last_ex.wip_note if last_ex else "") or ""
     latest_reply_raw = str((last_ex.raw_reply or last_ex.outcome) if last_ex else "").strip()
@@ -6905,7 +6911,7 @@ def compute_session_future_sync(
                 "mtime": target.mtime,
                 "ready": False,
                 "synthesizing": False,
-                "test_url": _extract_session_test_url(target),
+                "test_url": _resolve_session_test_url(target),
             },
             "needs_user_input": bool(target.pending_questions),
             "pending_questions": list(target.pending_questions or []),
@@ -6914,7 +6920,7 @@ def compute_session_future_sync(
     future_pairs = completed_pairs[-2:] if completed_pairs else [
         (ex.ask, ex.raw_reply or ex.outcome) for ex in target.exchanges[-2:]
     ]
-    latest_test_url = _extract_session_test_url(target)
+    latest_test_url = _resolve_session_test_url(target)
     cached_sync_title = get_cached_thread_title(
         target.session_id,
         latest_ask_sync,

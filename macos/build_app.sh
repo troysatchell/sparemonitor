@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="1.0.0"
-BUILD_NUMBER="10"
+APP_VERSION="1.0.1"
+BUILD_NUMBER="11"
 BUILD_DIR="${ROOT}/build/SpareMonitor.app"
 DMG_PATH="${ROOT}/build/SpareMonitor-${APP_VERSION}.dmg"
 LEGACY_APP="/Applications/Mindboard.app"
@@ -22,7 +22,7 @@ Options:
   --no-install    Build to build/SpareMonitor.app without copying to /Applications
   --release       Build Universal (arm64+x86_64), omit MindboardRepoPath, require
                   Developer ID Application inside-out hardened-runtime signing
-  --dmg           Package build/SpareMonitor-1.0.0.dmg (notarizes + staples if
+  --dmg           Package build/SpareMonitor-1.0.1.dmg (notarizes + staples if
                   NOTARY_PROFILE env var is set)
   -h, --help      Show this help message
 

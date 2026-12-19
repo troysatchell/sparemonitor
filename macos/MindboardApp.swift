@@ -6,6 +6,7 @@ import Security
 import CommonCrypto
 import SQLite3
 import ApplicationServices
+import UniformTypeIdentifiers
 
 final class NativeVoiceEngine {
     enum Mode {
@@ -1198,6 +1199,416 @@ final class BrowserExtensionsManager {
     }
 }
 
+// MARK: - Native macOS WebKit Download Manager (`WKDownloadDelegate` + Finder 1:1 Reveal)
+
+final class NativeDownloadManager: NSObject, WKDownloadDelegate {
+    final class Entry {
+        let id: String
+        var download: WKDownload?
+        var filename: String
+        var sourceURL: String
+        var destinationURL: URL?
+        var state: String // "starting" | "downloading" | "completed" | "failed" | "cancelled"
+        var bytesReceived: Int64 = 0
+        var totalBytes: Int64 = -1
+        var progress: Double = 0.0
+        var errorMessage: String = ""
+        let startedAt: Double
+        var finishedAt: Double?
+        var transientTabId: String?
+        var observations: [NSKeyValueObservation] = []
+        var lastEmitAt: CFAbsoluteTime = 0
+
+        init(id: String, download: WKDownload, sourceURL: URL?, transientTabId: String?) {
+            self.id = id
+            self.download = download
+            self.sourceURL = sourceURL?.absoluteString ?? ""
+            let fallbackName = sourceURL?.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.filename = (fallbackName.isEmpty || fallbackName == "/") ? "Downloading…" : fallbackName
+            self.state = "starting"
+            self.startedAt = Date().timeIntervalSince1970
+            self.transientTabId = transientTabId
+        }
+
+        func toDict() -> [String: Any] {
+            var d: [String: Any] = [
+                "id": id,
+                "filename": filename,
+                "source_url": sourceURL,
+                "path": destinationURL?.path ?? "",
+                "state": state,
+                "bytes_received": bytesReceived,
+                "total_bytes": totalBytes,
+                "progress": progress,
+                "started_at": startedAt,
+            ]
+            if let fin = finishedAt {
+                d["finished_at"] = fin
+            }
+            if !errorMessage.isEmpty {
+                d["error"] = errorMessage
+            }
+            return d
+        }
+    }
+
+    private var activeByObjectId: [ObjectIdentifier: Entry] = [:]
+    private var recentEntries: [Entry] = []
+    private var reservedPaths = Set<String>()
+    private var nextSeq: Int = 1
+    private let maxRecentEntries: Int = 25
+
+    var onDownloadsChanged: (([String: Any]) -> Void)?
+    var onCloseTransientTab: ((String) -> Void)?
+
+    var downloadsDirectoryURL: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    static func isAttachmentDisposition(_ response: URLResponse) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        for (k, v) in http.allHeaderFields {
+            if String(describing: k).lowercased() == "content-disposition" {
+                let val = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if val == "attachment" || val.hasPrefix("attachment;") || val.hasPrefix("attachment ") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func sanitizeFilename(_ raw: String, response: URLResponse?) -> String {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty, let suggested = response?.suggestedFilename {
+            name = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if name.isEmpty, let last = response?.url?.lastPathComponent {
+            name = last.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // Strip path separators & control characters to prevent traversal
+        let forbidden = CharacterSet(charactersIn: "/\\:\0").union(.controlCharacters)
+        name = name.components(separatedBy: forbidden).joined(separator: "-")
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        if name.isEmpty || name == "." || name == ".." {
+            name = "download"
+        }
+        // Append inferred extension when filename has none (common for blob:/data: downloads)
+        let ns = name as NSString
+        if ns.pathExtension.isEmpty,
+           let mime = response?.mimeType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !mime.isEmpty,
+           mime != "application/octet-stream",
+           let ut = UTType(mimeType: mime),
+           let ext = ut.preferredFilenameExtension,
+           !ext.isEmpty {
+            name = "\(name).\(ext)"
+        }
+        // Cap excessively long filenames while preserving extension
+        if name.count > 180 {
+            let ext = (name as NSString).pathExtension
+            let stem = (name as NSString).deletingPathExtension
+            if !ext.isEmpty && ext.count <= 16 {
+                let keep = max(16, 178 - ext.count)
+                name = "\(stem.prefix(keep)).\(ext)"
+            } else {
+                name = String(name.prefix(180))
+            }
+        }
+        return name
+    }
+
+    static func splitStemAndExtension(_ filename: String) -> (stem: String, ext: String) {
+        let lower = filename.lowercased()
+        let compoundExts = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".user.js"]
+        for cext in compoundExts {
+            if lower.hasSuffix(cext) && filename.count > cext.count {
+                let cut = filename.index(filename.endIndex, offsetBy: -cext.count)
+                return (String(filename[..<cut]), String(filename[cut...]))
+            }
+        }
+        let ns = filename as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        if !ext.isEmpty && !stem.isEmpty {
+            return (stem, ".\(ext)")
+        }
+        return (filename, "")
+    }
+
+    private func resolveUniqueDestinationURL(suggestedFilename: String, response: URLResponse) -> URL {
+        let fm = FileManager.default
+        let dir = downloadsDirectoryURL
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let clean = Self.sanitizeFilename(suggestedFilename, response: response)
+        let firstCandidate = dir.appendingPathComponent(clean)
+        if !fm.fileExists(atPath: firstCandidate.path) && !reservedPaths.contains(firstCandidate.path) {
+            reservedPaths.insert(firstCandidate.path)
+            return firstCandidate
+        }
+        let parts = Self.splitStemAndExtension(clean)
+        for idx in 1...9999 {
+            let candidateName = "\(parts.stem) (\(idx))\(parts.ext)"
+            let candidate = dir.appendingPathComponent(candidateName)
+            if !fm.fileExists(atPath: candidate.path) && !reservedPaths.contains(candidate.path) {
+                reservedPaths.insert(candidate.path)
+                return candidate
+            }
+        }
+        let fallbackName = "\(parts.stem)-\(UUID().uuidString.prefix(8))\(parts.ext)"
+        let fallback = dir.appendingPathComponent(fallbackName)
+        reservedPaths.insert(fallback.path)
+        return fallback
+    }
+
+    func attach(_ download: WKDownload, sourceURL: URL?, transientTabId: String? = nil) {
+        let work = { [weak self] in
+            guard let self = self else { return }
+            let oid = ObjectIdentifier(download)
+            if self.activeByObjectId[oid] != nil { return }
+            let id = "dl-\(self.nextSeq)"
+            self.nextSeq += 1
+            let entry = Entry(id: id, download: download, sourceURL: sourceURL, transientTabId: transientTabId)
+            self.activeByObjectId[oid] = entry
+            self.recentEntries.insert(entry, at: 0)
+            if self.recentEntries.count > self.maxRecentEntries {
+                self.recentEntries = Array(self.recentEntries.prefix(self.maxRecentEntries))
+            }
+            download.delegate = self
+
+            let prog = download.progress
+            let syncProgress: () -> Void = { [weak self, weak entry] in
+                guard let self = self, let entry = entry, entry.state == "downloading" || entry.state == "starting" else { return }
+                let completed = prog.completedUnitCount
+                let total = prog.totalUnitCount
+                if completed >= 0 { entry.bytesReceived = completed }
+                if total > 0 {
+                    entry.totalBytes = total
+                    entry.progress = min(1.0, max(0.0, Double(completed) / Double(total)))
+                } else {
+                    entry.progress = max(0.0, min(1.0, prog.fractionCompleted))
+                }
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - entry.lastEmitAt >= 0.14 {
+                    entry.lastEmitAt = now
+                    self.emitUpdate(event: "progress", entry: entry)
+                }
+            }
+            entry.observations = [
+                prog.observe(\.completedUnitCount, options: [.new]) { _, _ in
+                    DispatchQueue.main.async(execute: syncProgress)
+                },
+                prog.observe(\.totalUnitCount, options: [.new]) { _, _ in
+                    DispatchQueue.main.async(execute: syncProgress)
+                },
+                prog.observe(\.fractionCompleted, options: [.new]) { _, _ in
+                    DispatchQueue.main.async(execute: syncProgress)
+                },
+            ]
+            self.emitUpdate(event: "starting", entry: entry)
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    func statusPayload(event: String = "sync", entry: Entry? = nil) -> [String: Any] {
+        let activeCount = recentEntries.filter { $0.state == "starting" || $0.state == "downloading" }.count
+        var payload: [String: Any] = [
+            "ok": true,
+            "event": event,
+            "downloads_dir": downloadsDirectoryURL.path,
+            "active_count": activeCount,
+            "items": recentEntries.map { $0.toDict() },
+        ]
+        if let e = entry {
+            payload["item"] = e.toDict()
+        }
+        return payload
+    }
+
+    private func emitUpdate(event: String, entry: Entry? = nil) {
+        onDownloadsChanged?(statusPayload(event: event, entry: entry))
+    }
+
+    func pushFullState() {
+        emitUpdate(event: "sync", entry: nil)
+    }
+
+    private func entryForLookup(id: String?, path: String?) -> Entry? {
+        if let id = id, !id.isEmpty, let hit = recentEntries.first(where: { $0.id == id }) {
+            return hit
+        }
+        if let path = path, !path.isEmpty, let hit = recentEntries.first(where: { $0.destinationURL?.path == path }) {
+            return hit
+        }
+        return nil
+    }
+
+    func revealDownload(id: String?, path: String?) {
+        if let entry = entryForLookup(id: id, path: path), let url = entry.destinationURL {
+            if FileManager.default.fileExists(atPath: url.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+        }
+        if let path = path, !path.isEmpty {
+            let candidate = URL(fileURLWithPath: path).standardizedFileURL
+            let dlRoot = downloadsDirectoryURL.standardizedFileURL.path
+            if candidate.path.hasPrefix(dlRoot + "/") && FileManager.default.fileExists(atPath: candidate.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([candidate])
+                return
+            }
+        }
+        openDownloadsFolder()
+    }
+
+    func openDownload(id: String?, path: String?) {
+        guard let entry = entryForLookup(id: id, path: path),
+              let url = entry.destinationURL,
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func cancelDownload(id: String) {
+        guard let entry = recentEntries.first(where: { $0.id == id }),
+              let dl = entry.download else { return }
+        entry.state = "cancelled"
+        dl.cancel { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.cleanupFinished(download: dl, entry: entry)
+                entry.finishedAt = Date().timeIntervalSince1970
+                self.emitUpdate(event: "cancelled", entry: entry)
+            }
+        }
+    }
+
+    func clearFinished() {
+        recentEntries.removeAll { $0.state != "starting" && $0.state != "downloading" }
+        emitUpdate(event: "cleared", entry: nil)
+    }
+
+    func openDownloadsFolder() {
+        let dir = downloadsDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    private func cleanupFinished(download: WKDownload, entry: Entry) {
+        let oid = ObjectIdentifier(download)
+        activeByObjectId.removeValue(forKey: oid)
+        entry.observations.removeAll()
+        entry.download = nil
+        if let p = entry.destinationURL?.path {
+            reservedPaths.remove(p)
+        }
+    }
+
+    // MARK: - WKDownloadDelegate
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let oid = ObjectIdentifier(download)
+        let entry: Entry
+        if let existing = activeByObjectId[oid] {
+            entry = existing
+        } else {
+            let id = "dl-\(nextSeq)"
+            nextSeq += 1
+            let created = Entry(id: id, download: download, sourceURL: response.url, transientTabId: nil)
+            activeByObjectId[oid] = created
+            recentEntries.insert(created, at: 0)
+            if recentEntries.count > maxRecentEntries {
+                recentEntries = Array(recentEntries.prefix(maxRecentEntries))
+            }
+            entry = created
+        }
+
+        let destURL = resolveUniqueDestinationURL(suggestedFilename: suggestedFilename, response: response)
+        entry.filename = destURL.lastPathComponent
+        entry.destinationURL = destURL
+        if entry.sourceURL.isEmpty, let u = response.url?.absoluteString {
+            entry.sourceURL = u
+        }
+        if response.expectedContentLength > 0 {
+            entry.totalBytes = response.expectedContentLength
+        }
+        entry.state = "downloading"
+        emitUpdate(event: "started", entry: entry)
+        completionHandler(destURL)
+
+        if let tabId = entry.transientTabId {
+            entry.transientTabId = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                self?.onCloseTransientTab?(tabId)
+            }
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        let oid = ObjectIdentifier(download)
+        guard let entry = activeByObjectId[oid] else { return }
+        cleanupFinished(download: download, entry: entry)
+        if let dest = entry.destinationURL,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
+           let sz = attrs[.size] as? NSNumber {
+            entry.bytesReceived = sz.int64Value
+            if entry.totalBytes <= 0 {
+                entry.totalBytes = sz.int64Value
+            }
+        }
+        entry.progress = 1.0
+        entry.state = "completed"
+        entry.finishedAt = Date().timeIntervalSince1970
+        if let destPath = entry.destinationURL?.path {
+            DistributedNotificationCenter.default().post(
+                name: NSNotification.Name("com.apple.DownloadFileFinished"),
+                object: destPath
+            )
+        }
+        emitUpdate(event: "completed", entry: entry)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let oid = ObjectIdentifier(download)
+        guard let entry = activeByObjectId[oid] else { return }
+        cleanupFinished(download: download, entry: entry)
+        let nsErr = error as NSError
+        let isCancelled = entry.state == "cancelled" || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled)
+        entry.state = isCancelled ? "cancelled" : "failed"
+        entry.errorMessage = isCancelled ? "" : error.localizedDescription
+        entry.finishedAt = Date().timeIntervalSince1970
+        emitUpdate(event: entry.state, entry: entry)
+    }
+
+    func download(
+        _ download: WKDownload,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void
+    ) {
+        decisionHandler(.allow)
+    }
+
+    func download(
+        _ download: WKDownload,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        completionHandler(.performDefaultHandling, nil)
+    }
+}
+
 // MARK: - Persistent Multi-Tab Native Real Browser (`WKWebView` + Keychain/Passkeys + `<15ms` Agent Bridge)
 
 final class RealBrowserTab {
@@ -1206,6 +1617,8 @@ final class RealBrowserTab {
     var openerTabId: String?
     var isBlankNewTab: Bool
     var pendingURL: String?
+    var cachedTitle: String? = nil
+    var hasCommittedNavigation: Bool = false
     var observations: [NSKeyValueObservation] = []
 
     init(id: String, webView: WKWebView, openerTabId: String? = nil, isBlankNewTab: Bool = false, pendingURL: String? = nil) {
@@ -1342,10 +1755,21 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     private let emitStateCoalesceInterval: TimeInterval = 0.060
     private var domOverlayCutouts: [(x: Double, y: Double, w: Double, h: Double, r: Double)] = []
     private var lastParentBounds: NSRect = .zero
+    private var idleHibernationWorkItem: DispatchWorkItem?
+    private let closedBrowserHibernateDelay: TimeInterval = 300.0
+    private static let protectedAudioHosts: Set<String> = [
+        "open.spotify.com", "spotify.com",
+        "suno.com", "app.suno.ai",
+        "soundcloud.com",
+        "music.apple.com", "podcasts.apple.com",
+        "music.youtube.com",
+        "tidal.com", "listen.tidal.com",
+    ]
 
     var onStateChanged: (([String: Any]) -> Void)?
     var onRequestFocusAddressBar: (() -> Void)?
     var onRequestFocusWebView: ((WKWebView) -> Void)?
+    weak var downloadManager: NativeDownloadManager?
 
     init(agentScriptSource: String) {
         self.agentScriptSource = agentScriptSource
@@ -1401,6 +1825,78 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
 
     private func isNewTabSentinelURL(_ urlStr: String) -> Bool {
         urlStr.isEmpty || urlStr == "about:blank" || urlStr == newTabBaseURL.absoluteString
+    }
+
+    private func effectiveTabURL(_ tab: RealBrowserTab?) -> String {
+        guard let tab = tab, !tab.isBlankNewTab else { return "" }
+        if let p = tab.pendingURL, !p.isEmpty, !isNewTabSentinelURL(p) {
+            return p
+        }
+        let live = tab.webView.url?.absoluteString ?? ""
+        return isNewTabSentinelURL(live) ? "" : live
+    }
+
+    func syncIdleHibernationTimer() {
+        if !containerView.isHidden {
+            idleHibernationWorkItem?.cancel()
+            idleHibernationWorkItem = nil
+            return
+        }
+        guard idleHibernationWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.idleHibernationWorkItem = nil
+            guard self.containerView.isHidden else { return }
+            self.hibernateInactiveBackgroundTabs()
+        }
+        idleHibernationWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + closedBrowserHibernateDelay, execute: work)
+    }
+
+    private func hibernateInactiveBackgroundTabs() {
+        for tab in tabs {
+            guard tab.id != activeTabId,
+                  !tab.isBlankNewTab,
+                  tab.pendingURL == nil,
+                  tab.openerTabId == nil,
+                  !tabs.contains(where: { $0.openerTabId == tab.id }),
+                  let currentURL = tab.webView.url,
+                  let scheme = currentURL.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https") else {
+                continue
+            }
+            let urlStr = currentURL.absoluteString
+            guard !isNewTabSentinelURL(urlStr) else { continue }
+            let host = (currentURL.host ?? "").lowercased()
+            let isProtectedHost = Self.protectedAudioHosts.contains(host)
+                || Self.protectedAudioHosts.contains(where: { host.hasSuffix("." + $0) })
+            if isProtectedHost { continue }
+            if #available(macOS 12.0, *) {
+                if tab.webView.cameraCaptureState != .none || tab.webView.microphoneCaptureState != .none {
+                    continue
+                }
+            }
+            tab.webView.evaluateJavaScript(
+                "Boolean(Array.from(document.querySelectorAll('audio,video')).some(function(m){ return !m.paused && !m.ended; }))"
+            ) { [weak self, weak tab] res, _ in
+                guard let self = self,
+                      let tab = tab,
+                      self.containerView.isHidden,
+                      tab.id != self.activeTabId,
+                      tab.pendingURL == nil else { return }
+                if (res as? Bool) == true { return }
+                let latestURL = tab.webView.url?.absoluteString ?? urlStr
+                guard !self.isNewTabSentinelURL(latestURL) else { return }
+                if let ttl = tab.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !ttl.isEmpty {
+                    tab.cachedTitle = ttl
+                }
+                tab.pendingURL = latestURL
+                tab.hasCommittedNavigation = false
+                tab.webView.stopLoading()
+                tab.webView.loadHTMLString("", baseURL: nil)
+                self.persistTabs()
+            }
+        }
     }
 
     private func isLocalURL(_ url: URL?) -> Bool {
@@ -1548,17 +2044,15 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
 
     private func persistTabs() {
         let urls = tabs.compactMap { tab -> String? in
-            if tab.isBlankNewTab { return nil }
-            let raw = tab.webView.url?.absoluteString ?? tab.pendingURL ?? ""
-            guard !isNewTabSentinelURL(raw) else { return nil }
-            return raw
+            let raw = effectiveTabURL(tab)
+            return raw.isEmpty ? nil : raw
         }
         if !urls.isEmpty {
             UserDefaults.standard.set(urls, forKey: savedTabsKey)
         }
-        if let cur = activeTab, !cur.isBlankNewTab {
-            let curUrl = cur.webView.url?.absoluteString ?? cur.pendingURL ?? ""
-            if !isNewTabSentinelURL(curUrl) {
+        if let cur = activeTab {
+            let curUrl = effectiveTabURL(cur)
+            if !curUrl.isEmpty {
                 UserDefaults.standard.set(curUrl, forKey: savedActiveKey)
             }
         }
@@ -1623,7 +2117,13 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         let deferredURL = (deferLoad && !makeActive && !isBlank && !trimmed.isEmpty) ? normalizeURL(trimmed) : nil
         let tab = RealBrowserTab(id: tabId, webView: wv, openerTabId: openerTabId, isBlankNewTab: isBlank, pendingURL: deferredURL)
         tab.observations = [
-            wv.observe(\.title, options: [.new]) { [weak self] _, _ in self?.emitState() },
+            wv.observe(\.title, options: [.new]) { [weak self, weak tab] webView, _ in
+                if let tab = tab, tab.pendingURL == nil,
+                   let ttl = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !ttl.isEmpty {
+                    tab.cachedTitle = ttl
+                }
+                self?.emitState()
+            },
             wv.observe(\.url, options: [.new]) { [weak self, weak tab] webView, _ in
                 if let self = self, let tab = tab, let u = webView.url?.absoluteString, !self.isNewTabSentinelURL(u) {
                     tab.isBlankNewTab = false
@@ -1685,7 +2185,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
         CATransaction.commit()
         persistTabs()
-        emitState()
+        emitState(immediate: true)
         if target.isBlankNewTab {
             onRequestFocusAddressBar?()
         } else if focusWebView {
@@ -1693,15 +2193,21 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
     }
 
-    func closeTab(id: String) {
+    func closeTab(id: String, stopLoading: Bool = true) {
         let targetId = id.isEmpty ? activeTabId : id
         guard let idx = tabs.firstIndex(where: { $0.id == targetId }) else { return }
         let removed = tabs.remove(at: idx)
         let preferredOpenerId = removed.openerTabId
         removed.observations.removeAll()
-        removed.webView.stopLoading()
+        if stopLoading {
+            removed.webView.stopLoading()
+        }
+        let ucc = removed.webView.configuration.userContentController
+        ucc.removeAllUserScripts()
+        ucc.removeAllContentRuleLists()
         removed.webView.navigationDelegate = nil
         removed.webView.uiDelegate = nil
+        removed.webView.loadHTMLString("", baseURL: nil)
         removed.webView.removeFromSuperview()
 
         if tabs.isEmpty {
@@ -1716,8 +2222,18 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             }
         } else {
             persistTabs()
-            emitState()
+            emitState(immediate: true)
         }
+    }
+
+    func closeTransientDownloadTabIfUncommitted(id: String) {
+        guard tabs.count > 1,
+              let tab = tabs.first(where: { $0.id == id }),
+              tab.openerTabId != nil,
+              !tab.hasCommittedNavigation else {
+            return
+        }
+        closeTab(id: id, stopLoading: false)
     }
 
     func navigate(url raw: String, tabId: String? = nil) {
@@ -1830,6 +2346,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             isLiveResizing = false
             if !containerView.isHidden {
                 containerView.isHidden = true
+                syncIdleHibernationTimer()
                 emitState()
             }
             return
@@ -1872,6 +2389,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         if wasHidden {
             containerView.alphaValue = 0.0
             containerView.isHidden = false
+            syncIdleHibernationTimer()
         }
         lastParentBounds = parentBounds
         recomputeOverlayCutouts(parentBounds: parentBounds)
@@ -1968,21 +2486,25 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     func statePayload() -> [String: Any] {
         let cur = activeTab
         let curBlank = cur?.isBlankNewTab ?? false
-        let rawCurURL = cur?.webView.url?.absoluteString ?? cur?.pendingURL ?? ""
-        let curURL = (curBlank || isNewTabSentinelURL(rawCurURL)) ? "" : rawCurURL
+        let curURL = effectiveTabURL(cur)
         let curTitle: String
         if curBlank || curURL.isEmpty {
             curTitle = "New Tab"
         } else {
-            curTitle = (cur?.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? hostLabel(curURL)
+            let liveCurTitle = (cur?.pendingURL == nil)
+                ? (cur?.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                : nil
+            curTitle = liveCurTitle ?? cur?.cachedTitle ?? hostLabel(curURL)
         }
         let tabItems: [[String: Any]] = tabs.map { t in
             let isBlank = t.isBlankNewTab
-            let rawU = t.webView.url?.absoluteString ?? t.pendingURL ?? ""
-            let u = (isBlank || isNewTabSentinelURL(rawU)) ? "" : rawU
+            let u = effectiveTabURL(t)
+            let liveTitle = (t.pendingURL == nil)
+                ? (t.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                : nil
             let ttl = (isBlank || u.isEmpty)
                 ? "New Tab"
-                : ((t.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? hostLabel(u))
+                : (liveTitle ?? t.cachedTitle ?? hostLabel(u))
             return [
                 "id": t.id,
                 "url": u,
@@ -2072,7 +2594,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                     while out.hasSuffix("/") { out.removeLast() }
                     return out
                 }
-                if let exact = tabs.first(where: { stripSlash($0.webView.url?.absoluteString ?? $0.pendingURL ?? "") == stripSlash(norm) }) {
+                if let exact = tabs.first(where: { stripSlash(effectiveTabURL($0)) == stripSlash(norm) }) {
                     activateTab(id: exact.id, focusWebView: false)
                     var st = statePayload()
                     st["ok"] = true
@@ -2083,7 +2605,8 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                    let wantHost = targetURL.host?.lowercased() {
                     let wantPort = targetURL.port
                     if let localHit = tabs.first(where: { t in
-                        guard let tu = t.webView.url ?? (t.pendingURL.flatMap { URL(string: $0) }) else { return false }
+                        let rawTU = effectiveTabURL(t)
+                        guard !rawTU.isEmpty, let tu = URL(string: rawTU) else { return false }
                         return tu.host?.lowercased() == wantHost && tu.port == wantPort
                     }) {
                         navigate(url: norm, tabId: localHit.id)
@@ -2296,7 +2819,23 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 return
             }
         }
+        if #available(macOS 11.3, *), navigationAction.shouldPerformDownload {
+            let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+            let downloadableSchemes: Set<String> = ["http", "https", "blob", "data"]
+            if downloadableSchemes.contains(scheme) {
+                decisionHandler(.download, preferences)
+                return
+            }
+            decisionHandler(.cancel, preferences)
+            return
+        }
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "blob" || scheme == "data" {
+                // Let WebKit invoke createWebViewWith so same-process blob/data popups keep their origin access
+                decisionHandler(.allow, preferences)
+                return
+            }
             let openerId = tabs.first(where: { $0.webView === webView })?.id ?? activeTabId
             createTab(initialURL: url.absoluteString, makeActive: true, openerTabId: openerId, focusWebView: true)
             decisionHandler(.cancel, preferences)
@@ -2310,7 +2849,53 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
+        if #available(macOS 11.3, *) {
+            let resp = navigationResponse.response
+            if NativeDownloadManager.isAttachmentDisposition(resp) {
+                decisionHandler(.download)
+                return
+            }
+            if !navigationResponse.canShowMIMEType {
+                if navigationResponse.isForMainFrame {
+                    decisionHandler(.download)
+                    return
+                }
+                let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                let mime = (resp.mimeType ?? "").lowercased()
+                let skipSubframeMimes: Set<String> = [
+                    "text/event-stream",
+                    "application/x-shockwave-flash",
+                    "application/futuresplash",
+                ]
+                if statusCode >= 200 && statusCode < 300 && statusCode != 204 && !skipSubframeMimes.contains(mime) {
+                    decisionHandler(.download)
+                    return
+                }
+            }
+        }
         decisionHandler(.allow)
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        let tab = tabs.first(where: { $0.webView === webView })
+        let transientId = (tab != nil && tab!.openerTabId != nil && !tab!.hasCommittedNavigation && tabs.count > 1) ? tab!.id : nil
+        downloadManager?.attach(download, sourceURL: navigationAction.request.url, transientTabId: transientId)
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        let tab = tabs.first(where: { $0.webView === webView })
+        let transientId = (tab != nil && tab!.openerTabId != nil && !tab!.hasCommittedNavigation && tabs.count > 1) ? tab!.id : nil
+        downloadManager?.attach(download, sourceURL: navigationResponse.response.url, transientTabId: transientId)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let tab = tabs.first(where: { $0.webView === webView }),
+           let u = webView.url?.absoluteString,
+           !isNewTabSentinelURL(u) {
+            tab.hasCommittedNavigation = true
+        }
     }
 
     func webView(
@@ -2547,6 +3132,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var window: NSWindow!
     private var webView: WKWebView!
     private var realBrowser: NativeRealBrowserController!
+    private let downloadManager = NativeDownloadManager()
     private var detachedBrowserWindow: NSWindow?
     private var detachedBrowserWebView: WKWebView?
     private var detachedThreadsWindow: NSWindow?
@@ -2687,16 +3273,31 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         return ""
     }
 
+    private func syncBackgroundActivityAssertion() {
+        let anyWindowVisible = (window?.isVisible == true && window?.isMiniaturized == false)
+            || (detachedBrowserWindow?.isVisible == true && detachedBrowserWindow?.isMiniaturized == false)
+            || (detachedThreadsWindow?.isVisible == true && detachedThreadsWindow?.isMiniaturized == false)
+            || (detachedCalendarWindow?.isVisible == true && detachedCalendarWindow?.isMiniaturized == false)
+        if anyWindowVisible {
+            if backgroundActivityToken == nil && !isTerminating {
+                // Prevent macOS App Nap from throttling WKWebView JS timers & SSE while SpareMonitor sits visible on the second monitor.
+                backgroundActivityToken = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiatedAllowingIdleSystemSleep],
+                    reason: "SpareMonitor live second-screen SSE stream and agent activity monitor"
+                )
+            }
+        } else if let token = backgroundActivityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            backgroundActivityToken = nil
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        // Prevent macOS App Nap from throttling WKWebView JS timers & SSE while SpareMonitor sits unfocused on the second monitor.
-        backgroundActivityToken = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiatedAllowingIdleSystemSleep],
-            reason: "SpareMonitor live second-screen SSE stream and agent activity monitor"
-        )
         setupMainMenu()
         setupStatusBar()
         setupWindow()
+        syncBackgroundActivityAssertion()
         ensureServerThenLoad(board: nil)
         setupWorkspaceWatchers()
         setupVoiceAndBrowserShortcuts()
@@ -2742,7 +3343,16 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         lastManualHide = Date()
         window.orderOut(nil)
+        syncBackgroundActivityAssertion()
         return false
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        syncBackgroundActivityAssertion()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        syncBackgroundActivityAssertion()
     }
 
     // MARK: - Window, Canvas WebView & Native Real Browser Subview
@@ -2815,8 +3425,15 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
         realBrowser = NativeRealBrowserController(agentScriptSource: loadAgentScriptSource())
         realBrowser.serverPort = port
+        realBrowser.downloadManager = downloadManager
         realBrowser.applyTheme(isDark: initialDark)
         contentView.addSubview(realBrowser.containerView, positioned: .above, relativeTo: webView)
+        downloadManager.onDownloadsChanged = { [weak self] payload in
+            self?.pushJSResult("mindboardBrowserDownloadsUpdate", payload: payload)
+        }
+        downloadManager.onCloseTransientTab = { [weak self] tabId in
+            self?.realBrowser?.closeTransientDownloadTabIfUncommitted(id: tabId)
+        }
         realBrowser.onStateChanged = { [weak self] state in
             self?.pushNativeBrowserState(state)
         }
@@ -3220,6 +3837,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             defer: false
         )
         win.title = "SpareMonitor Browser"
+        win.isReleasedWhenClosed = false
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         if #available(macOS 11.0, *) {
@@ -3276,6 +3894,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             defer: false
         )
         win.title = "SpareMonitor Threads"
+        win.isReleasedWhenClosed = false
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = false
@@ -3323,6 +3942,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             defer: false
         )
         win.title = "SpareMonitor Calendar"
+        win.isReleasedWhenClosed = false
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = false
@@ -3371,6 +3991,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             CATransaction.setDisableActions(true)
             rb.containerView.frame = initialFrame
             rb.containerView.isHidden = false
+            rb.syncIdleHibernationTimer()
             if let activeWV = rb.activeTab?.webView {
                 activeWV.frame = rb.containerView.bounds
             }
@@ -3398,6 +4019,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         attachRealBrowserContainer(to: win, chromeWV: chromeWV)
         win.level = browserDetachedPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
+        syncBackgroundActivityAssertion()
         NSApp.activate(ignoringOtherApps: true)
         webView?.evaluateJavaScript(
             "window.mindboardCancelDockedBrowserDrag && window.mindboardCancelDockedBrowserDrag();",
@@ -3439,6 +4061,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         attachRealBrowserContainer(to: win, chromeWV: chromeWV)
         win.level = browserDetachedPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
+        syncBackgroundActivityAssertion()
         NSApp.activate(ignoringOtherApps: true)
         broadcastDetachedState()
         realBrowser?.emitState()
@@ -3453,6 +4076,33 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
     }
 
+    private func teardownDetachedWebView(_ wv: inout WKWebView?, window win: inout NSWindow?, autosaveKey: String) {
+        if let web = wv {
+            web.stopLoading()
+            let ucc = web.configuration.userContentController
+            ucc.removeAllUserScripts()
+            ucc.removeAllContentRuleLists()
+            ucc.removeScriptMessageHandler(forName: "mindboardVoice")
+            ucc.removeScriptMessageHandler(forName: "mindboardBrowser")
+            ucc.removeScriptMessageHandler(forName: "mindboardWindow")
+            web.navigationDelegate = nil
+            web.uiDelegate = nil
+            web.loadHTMLString("", baseURL: nil)
+            web.removeFromSuperview()
+        }
+        wv = nil
+        if let w = win {
+            if !autosaveKey.isEmpty {
+                w.saveFrame(usingName: autosaveKey)
+            }
+            w.isReleasedWhenClosed = false
+            w.delegate = nil
+            w.orderOut(nil)
+            w.close()
+        }
+        win = nil
+    }
+
     private func redockBrowser(reopenInMain: Bool = true) {
         stopDockedBrowserDragMonitor()
         if liveDragWindow === detachedBrowserWindow {
@@ -3465,9 +4115,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 mainCV.addSubview(rb.containerView, positioned: .above, relativeTo: webView)
             }
         }
-        detachedBrowserWebView?.stopLoading()
-        detachedBrowserWebView?.loadHTMLString("", baseURL: nil)
-        detachedBrowserWindow?.orderOut(nil)
+        teardownDetachedWebView(&detachedBrowserWebView, window: &detachedBrowserWindow, autosaveKey: detachedBrowserFrameKey)
         broadcastDetachedState()
         if reopenInMain {
             showWindow(focus: true)
@@ -3487,8 +4135,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         } else {
             realBrowser?.containerView.isHidden = true
             realBrowser?.isVisibleOnCanvas = false
+            realBrowser?.syncIdleHibernationTimer()
         }
         realBrowser?.emitState()
+        syncBackgroundActivityAssertion()
     }
 
     private func detachThreads() {
@@ -3496,15 +4146,14 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         threadsDetached = true
         win.level = threadsDetachedPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
+        syncBackgroundActivityAssertion()
         NSApp.activate(ignoringOtherApps: true)
         broadcastDetachedState()
     }
 
     private func redockThreads(reopenInMain: Bool = true) {
         threadsDetached = false
-        detachedThreadsWebView?.stopLoading()
-        detachedThreadsWebView?.loadHTMLString("", baseURL: nil)
-        detachedThreadsWindow?.orderOut(nil)
+        teardownDetachedWebView(&detachedThreadsWebView, window: &detachedThreadsWindow, autosaveKey: detachedThreadsFrameKey)
         broadcastDetachedState()
         if reopenInMain {
             showWindow(focus: true)
@@ -3513,6 +4162,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 completionHandler: nil
             )
         }
+        syncBackgroundActivityAssertion()
     }
 
     private func detachCalendar() {
@@ -3520,15 +4170,14 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         calendarDetached = true
         win.level = calendarDetachedPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
+        syncBackgroundActivityAssertion()
         NSApp.activate(ignoringOtherApps: true)
         broadcastDetachedState()
     }
 
     private func redockCalendar(reopenInMain: Bool = true) {
         calendarDetached = false
-        detachedCalendarWebView?.stopLoading()
-        detachedCalendarWebView?.loadHTMLString("", baseURL: nil)
-        detachedCalendarWindow?.orderOut(nil)
+        teardownDetachedWebView(&detachedCalendarWebView, window: &detachedCalendarWindow, autosaveKey: detachedCalendarFrameKey)
         broadcastDetachedState()
         if reopenInMain {
             showWindow(focus: true)
@@ -3537,6 +4186,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 completionHandler: nil
             )
         }
+        syncBackgroundActivityAssertion()
     }
 
     private func setDetachedAlwaysOnTop(target: String, pinned: Bool) {
@@ -3594,6 +4244,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 return
             }
             window.orderBack(nil)
+            syncBackgroundActivityAssertion()
             return
         }
         if !window.isVisible {
@@ -3603,6 +4254,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         } else {
             window.makeKeyAndOrderFront(nil)
         }
+        syncBackgroundActivityAssertion()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -3806,7 +4458,41 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 return
             }
         }
+        if #available(macOS 11.3, *), navigationAction.shouldPerformDownload {
+            let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+            let downloadableSchemes: Set<String> = ["http", "https", "blob", "data"]
+            if downloadableSchemes.contains(scheme) {
+                decisionHandler(.download)
+                return
+            }
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if #available(macOS 11.3, *) {
+            if NativeDownloadManager.isAttachmentDisposition(navigationResponse.response) || !navigationResponse.canShowMIMEType {
+                decisionHandler(.download)
+                return
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloadManager.attach(download, sourceURL: navigationAction.request.url)
+    }
+
+    @available(macOS 11.3, *)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        downloadManager.attach(download, sourceURL: navigationResponse.response.url)
     }
 
     func webView(
@@ -3833,6 +4519,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         if webView === detachedBrowserWebView {
             broadcastDetachedState()
             realBrowser?.emitState()
+            downloadManager.pushFullState()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self = self, self.browserDetached else { return }
                 self.detachedBrowserWebView?.evaluateJavaScript(
@@ -3918,6 +4605,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         lastManualHide = Date()
         window.orderOut(nil)
+        syncBackgroundActivityAssertion()
     }
 
     @objc private func toggleRealBrowserAction() {
@@ -5338,6 +6026,20 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
         case "openPluginsFolder":
             rb.extensions.openPluginsFolder()
+        case "getDownloads":
+            downloadManager.pushFullState()
+        case "revealDownload":
+            downloadManager.revealDownload(id: body["id"] as? String, path: body["path"] as? String)
+        case "openDownload":
+            downloadManager.openDownload(id: body["id"] as? String, path: body["path"] as? String)
+        case "cancelDownload":
+            if let did = body["id"] as? String, !did.isEmpty {
+                downloadManager.cancelDownload(id: did)
+            }
+        case "openDownloadsFolder":
+            downloadManager.openDownloadsFolder()
+        case "clearDownloads":
+            downloadManager.clearFinished()
         case "switchTab":
             if let tid = body["tabId"] as? String {
                 let target = rb.tabs.first(where: { $0.id == tid })

@@ -1447,6 +1447,31 @@ func scanWindow(_ root: AXUIElement) -> ScanResult {
             for k in kids { walk(k, d + 1) }
         }
     }
+    // Fast shallow pass (<5ms) on main web area so top-chrome controls (Toggle Sidebar, Search Conversations)
+    // are ALWAYS found even when a massive conversation transcript exhausts the deep walk budget!
+    if isAntigravity {
+        var shallowVisited = 0
+        func walkChrome(_ el: AXUIElement, _ d: Int) {
+            if shallowVisited > 500 || d > 11 { return }
+            shallowVisited += 1
+            let role = attrStr(el, kAXRoleAttribute as String)
+            if role == "AXButton" {
+                let lowD = attrStr(el, kAXDescriptionAttribute as String).lowercased()
+                if lowD == "toggle sidebar" && res.toggleSidebarBtn == nil {
+                    res.toggleSidebarBtn = el
+                }
+                if lowD == "search conversations" && res.searchConvBtn == nil {
+                    res.searchConvBtn = el
+                }
+            }
+            if res.toggleSidebarBtn != nil && res.searchConvBtn != nil { return }
+            if let kids = attr(el, kAXChildrenAttribute as String) as? [AXUIElement] {
+                for k in kids.reversed() { walkChrome(k, d + 1) }
+            }
+        }
+        walkChrome(walkRoot, 0)
+    }
+
     walk(walkRoot, 0)
     res.visitedCount = visited
     return res
@@ -1712,6 +1737,22 @@ let hasTargetSpec = !sessionId.isEmpty || !exactTitle.isEmpty
 let canVerifyActive = !sessionId.isEmpty || !exactTitle.isEmpty
 
 func waitUntilTargetActive(_ w: AXUIElement, maxChecks: Int = 10) -> ScanResult {
+    let sidNeedle = sessionId.isEmpty ? "" : "/c/\(sessionId.prefix(12))"
+    if isAntigravity && !sidNeedle.isEmpty {
+        for i in 0...maxChecks {
+            if i > 0 { usleep(85_000) }
+            if let mw = findAntigravityMainWebArea(w) {
+                let u = attrStr(mw, "AXURL")
+                if u.contains(sidNeedle) {
+                    var res = scanWindow(w)
+                    res.activeWebUrl = u
+                    res.alreadyActive = true
+                    return res
+                }
+            }
+        }
+        return scanWindow(w)
+    }
     var latest = scanWindow(w)
     if latest.alreadyActive { return latest }
     for _ in 0..<maxChecks {
@@ -1722,9 +1763,11 @@ func waitUntilTargetActive(_ w: AXUIElement, maxChecks: Int = 10) -> ScanResult 
     return latest
 }
 
-func clickSidebarElement(_ el: AXUIElement, _ w: AXUIElement, preferAX: Bool = true) {
-    _ = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
-    usleep(60_000)
+func clickSidebarElement(_ el: AXUIElement, _ w: AXUIElement, preferAX: Bool = true, xBias: CGFloat = 0.5, allowScroll: Bool = true) {
+    if allowScroll {
+        _ = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
+        usleep(60_000)
+    }
     if preferAX && AXUIElementPerformAction(el, kAXPressAction as CFString) == .success {
         return
     }
@@ -1732,7 +1775,7 @@ func clickSidebarElement(_ el: AXUIElement, _ w: AXUIElement, preferAX: Bool = t
     let safeTop = winR.minY + 75
     let safeBot = winR.maxY - 28
     var r = elemRect(el)
-    if r == nil || r!.height < 14 || r!.midY < safeTop || r!.midY > safeBot {
+    if allowScroll && (r == nil || r!.height < 14 || r!.midY < safeTop || r!.midY > safeBot) {
         let scrollPt = CGPoint(x: winR.minX + 145, y: winR.minY + min(420, winR.height * 0.45))
         ensureAppActive(app, axApp, appName, mainWin: w, targetPoint: scrollPt)
         for _ in 0..<6 {
@@ -1746,7 +1789,10 @@ func clickSidebarElement(_ el: AXUIElement, _ w: AXUIElement, preferAX: Bool = t
         }
     }
     if let nr = elemRect(el), nr.width >= 4 && nr.height >= 4 {
-        let pt = CGPoint(x: nr.midX, y: max(safeTop, min(safeBot, nr.midY)))
+        let clampedBias = max(0.1, min(0.9, xBias))
+        let px = nr.minX + (nr.width * clampedBias)
+        let py = allowScroll ? max(safeTop, min(safeBot, nr.midY)) : nr.midY
+        let pt = CGPoint(x: px, y: py)
         ensureAppActive(app, axApp, appName, mainWin: w, targetPoint: pt)
         postClick(pt)
     } else {
@@ -1855,6 +1901,7 @@ if autoFlag == "5" {
 if hasTargetSpec && !s1.alreadyActive {
     // STRICT IDENTITY ONLY: never click loose 1-token matches that can fire into the wrong chat!
     var targetEl = s1.sidLink ?? s1.titleElem
+    var hitFromSearchModal = false
 
     // If Antigravity sidebar is collapsed (0 /c/ links visible), open it first (cursor-free AXPress first!)
     if targetEl == nil && isAntigravity && s1.sidebarLinkCount == 0, let sbBtn = s1.toggleSidebarBtn {
@@ -1870,30 +1917,57 @@ if hasTargetSpec && !s1.alreadyActive {
         targetEl = s1.sidLink ?? s1.titleElem
     }
 
-    // Fallback 1: click any "Show N More" buttons in the sidebar
-    if targetEl == nil && !s1.showMoreBtns.isEmpty {
-        for moreBtn in s1.showMoreBtns.prefix(3) {
+    func tryShowMoreButtons(_ buttons: [AXUIElement]) {
+        for moreBtn in buttons.prefix(3) {
+            let beforeCount = s1.sidebarLinkCount
             clickSidebarElement(moreBtn, mainWin, preferAX: true)
-            usleep(240_000)
-            let sMore = scanWindow(mainWin)
+            usleep(220_000)
+            var sMore = scanWindow(mainWin)
+            if sMore.sidLink == nil && sMore.titleElem == nil && sMore.sidebarLinkCount == beforeCount {
+                // Chromium/React buttons often return AXPress=.success without firing click; fall back to real click
+                clickSidebarElement(moreBtn, mainWin, preferAX: false)
+                usleep(240_000)
+                sMore = scanWindow(mainWin)
+            }
             if let hit = sMore.sidLink ?? sMore.titleElem {
                 s1 = sMore
                 targetEl = hit
-                break
+                return
+            }
+            if sMore.sidebarLinkCount > beforeCount {
+                s1 = sMore
             }
         }
+    }
+
+    // Fallback 1: click any "Show N More" buttons in the sidebar
+    if targetEl == nil && !s1.showMoreBtns.isEmpty {
+        tryShowMoreButtons(s1.showMoreBtns)
     }
 
     // Fallback 2: expand collapsed project folder matching projectId (exact) or repoName (and restore if it was already expanded!)
     if targetEl == nil, let rBtn = s1.projectFolderBtn ?? s1.repoFolderBtn {
         let prevCount = s1.sidebarLinkCount
-        clickSidebarElement(rBtn, mainWin, preferAX: true)
-        usleep(240_000)
-        let sProj = scanWindow(mainWin)
+        var usedMouseToggle = false
+        clickSidebarElement(rBtn, mainWin, preferAX: true, xBias: 0.32)
+        usleep(220_000)
+        var sProj = scanWindow(mainWin)
+        if sProj.sidLink == nil && sProj.titleElem == nil && sProj.sidebarLinkCount == prevCount {
+            // Antigravity collapsible project headers ignore AXPress while still returning .success
+            usedMouseToggle = true
+            clickSidebarElement(rBtn, mainWin, preferAX: false, xBias: 0.32)
+            usleep(260_000)
+            sProj = scanWindow(mainWin)
+        }
         targetEl = sProj.sidLink ?? sProj.titleElem
-        if targetEl == nil && sProj.sidebarLinkCount < prevCount {
+        if targetEl == nil && sProj.sidebarLinkCount > prevCount {
+            s1 = sProj
+            if !sProj.showMoreBtns.isEmpty {
+                tryShowMoreButtons(sProj.showMoreBtns)
+            }
+        } else if targetEl == nil && sProj.sidebarLinkCount < prevCount {
             // It was already expanded and our click collapsed it — re-expand it cleanly!
-            clickSidebarElement(rBtn, mainWin, preferAX: true)
+            clickSidebarElement(rBtn, mainWin, preferAX: !usedMouseToggle, xBias: 0.32)
             usleep(220_000)
         } else if targetEl != nil {
             s1 = sProj
@@ -1902,9 +1976,16 @@ if hasTargetSpec && !s1.alreadyActive {
 
     // Fallback 2b: open project link matching projectId if sidebar is scoped to another project
     if targetEl == nil, let pLink = s1.projLink {
+        let prevCount = s1.sidebarLinkCount
+        let prevUrl = s1.activeWebUrl
         clickSidebarElement(pLink, mainWin, preferAX: true)
-        usleep(260_000)
-        let sProjLink = scanWindow(mainWin)
+        usleep(240_000)
+        var sProjLink = scanWindow(mainWin)
+        if sProjLink.sidLink == nil && sProjLink.titleElem == nil && sProjLink.sidebarLinkCount == prevCount && sProjLink.activeWebUrl == prevUrl {
+            clickSidebarElement(pLink, mainWin, preferAX: false)
+            usleep(260_000)
+            sProjLink = scanWindow(mainWin)
+        }
         if let hit = sProjLink.sidLink ?? sProjLink.titleElem {
             s1 = sProjLink
             targetEl = hit
@@ -1923,46 +2004,46 @@ if hasTargetSpec && !s1.alreadyActive {
                     let fEl = focused as! AXUIElement
                     let fr = attrStr(fEl, kAXRoleAttribute as String)
                     let fd = attrStr(fEl, kAXDescriptionAttribute as String).lowercased()
+                    let fph = attrStr(fEl, "AXPlaceholderValue").lowercased()
                     if (fr == "AXTextField" || fr == "AXSearchField" || fr == "AXComboBox")
-                        || (fr == "AXTextArea" && fd != "message input") {
+                        && (fd.contains("search") || fph.contains("search")) {
                         return fEl
                     }
                 }
                 let walkRoot = findAntigravityMainWebArea(root) ?? root
-                var foundInput: AXUIElement? = nil
+                var searchInput: AXUIElement? = nil
                 var visited = 0
+                // Walk shallowly in reverse child order: React portals (Search modal) mount at the end of document.body (~d<=10)
+                // so this finds "Search for conversations..." in ~4ms even when a 10,000-node conversation is open!
+                // Require explicit "search" in desc/placeholder so we NEVER match unrelated comboboxes (e.g. model picker or filter dropdown).
                 func walkIn(_ el: AXUIElement, _ d: Int) {
-                    if foundInput != nil || visited > 2500 || d > 36 { return }
+                    if searchInput != nil || visited > 1200 || d > 14 { return }
                     visited += 1
                     let r = attrStr(el, kAXRoleAttribute as String)
-                    let desc = attrStr(el, kAXDescriptionAttribute as String).lowercased()
-                    let ph = attrStr(el, "AXPlaceholderValue").lowercased()
                     if r == "AXSearchField" || r == "AXTextField" || r == "AXComboBox" {
-                        if desc.contains("search") || ph.contains("search") || foundInput == nil {
-                            foundInput = el
-                            if desc.contains("search") || ph.contains("search") { return }
+                        let desc = attrStr(el, kAXDescriptionAttribute as String).lowercased()
+                        let ph = attrStr(el, "AXPlaceholderValue").lowercased()
+                        if desc.contains("search") || ph.contains("search") {
+                            searchInput = el
+                            return
                         }
                     }
                     if let kids = attr(el, kAXChildrenAttribute as String) as? [AXUIElement] {
-                        for k in kids { walkIn(k, d + 1) }
+                        for k in kids.reversed() { walkIn(k, d + 1) }
                     }
                 }
                 walkIn(walkRoot, 0)
-                return foundInput
+                return searchInput
             }
 
-            func findSearchModalHit(_ root: AXUIElement) -> AXUIElement? {
-                let sc = scanWindow(root)
-                if let hit = sc.sidLink ?? sc.titleElem {
-                    return hit
-                }
+            func findSearchModalHit(_ modalRoot: AXUIElement) -> AXUIElement? {
                 if exactTitle.isEmpty { return nil }
                 let wantLow = exactTitle.lowercased()
-                let walkRoot = findAntigravityMainWebArea(root) ?? root
                 var hitEl: AXUIElement? = nil
+                var prefixHitEl: AXUIElement? = nil
                 var visited = 0
                 func walkHit(_ el: AXUIElement, _ d: Int) {
-                    if hitEl != nil || visited > 3500 || d > 38 { return }
+                    if hitEl != nil || visited > 800 || d > 14 { return }
                     visited += 1
                     let r = attrStr(el, kAXRoleAttribute as String)
                     if r == "AXLink" || r == "AXButton" || r == "AXRow" || r == "AXStaticText" {
@@ -1986,42 +2067,63 @@ if hasTargetSpec && !s1.alreadyActive {
                             }
                             hitEl = el
                             return
+                        } else if prefixHitEl == nil && (val.hasPrefix(wantLow + " ") || desc.hasPrefix(wantLow + " ")) {
+                            prefixHitEl = el
                         }
                     }
                     if let kids = attr(el, kAXChildrenAttribute as String) as? [AXUIElement] {
                         for k in kids { walkHit(k, d + 1) }
                     }
                 }
-                walkHit(walkRoot, 0)
-                return hitEl
+                walkHit(modalRoot, 0)
+                return hitEl ?? prefixHitEl
             }
 
             ensureAppActive(app, axApp, appName, mainWin: mainWin)
-            if !axPressElement(searchBtn), let pt = elemCenter(searchBtn) {
-                ensureAppActive(app, axApp, appName, mainWin: mainWin, targetPoint: pt)
-                postClick(pt)
-            }
+            _ = axPressElement(searchBtn)
             var inputEl: AXUIElement? = nil
-            for _ in 0..<8 {
-                usleep(75_000)
+            for _ in 0..<2 {
+                usleep(65_000)
                 inputEl = findSearchInput(mainWin)
                 if inputEl != nil { break }
             }
+            if inputEl == nil, let pt = elemCenter(searchBtn) {
+                // Antigravity's Search Conversations toolbar button ignores AXPress while returning .success
+                ensureAppActive(app, axApp, appName, mainWin: mainWin, targetPoint: pt)
+                postClick(pt)
+                for _ in 0..<8 {
+                    usleep(65_000)
+                    inputEl = findSearchInput(mainWin)
+                    if inputEl != nil { break }
+                }
+            }
             if let inp = inputEl {
+                var modalRoot: AXUIElement = inp
+                for _ in 0..<3 {
+                    if let p = attr(modalRoot, kAXParentAttribute as String) {
+                        modalRoot = p as! AXUIElement
+                    }
+                }
                 _ = AXUIElementSetAttributeValue(inp, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 if let ipt = elemCenter(inp) {
                     ensureAppActive(app, axApp, appName, mainWin: mainWin, targetPoint: ipt)
                     postClick(ipt)
-                    usleep(50_000)
+                    usleep(45_000)
                 }
                 postUnicodeText(searchQuery)
+                // Wait for Antigravity's search filter debounce (~180-250ms) so the filtered row settles
+                // at its final Y coordinate instead of clicking an unfiltered row mid-rerender!
+                usleep(260_000)
                 for _ in 0..<10 {
-                    usleep(95_000)
-                    if let hit = findSearchModalHit(mainWin) {
-                        targetEl = hit
-                        s1 = scanWindow(mainWin)
-                        break
+                    if let hit = findSearchModalHit(modalRoot), let r1 = elemRect(hit) {
+                        usleep(60_000)
+                        if let r2 = elemRect(hit), abs(r1.minY - r2.minY) < 2.0 {
+                            targetEl = hit
+                            hitFromSearchModal = true
+                            break
+                        }
                     }
+                    usleep(85_000)
                 }
                 if targetEl == nil {
                     // Leave Antigravity clean by dismissing the search modal if nothing matched
@@ -2038,16 +2140,28 @@ if hasTargetSpec && !s1.alreadyActive {
         exit(0)
     }
 
-    // Try cursor-free AXPress first (attempt 0); fall back to atomic micro-click only if Chromium AXLink ignores AXPress!
+    // Try cursor-free AXPress first (attempt 0); fall back to atomic micro-click if Chromium ignores AXPress
+    // (or click immediately when the match came from the Search Conversations modal).
     for attempt in 0..<3 {
         let sCur = attempt == 0 ? s1 : scanWindow(mainWin)
         if sCur.alreadyActive {
             s1 = sCur
             break
         }
+        let isModalClick = hitFromSearchModal && sCur.sidLink == nil && sCur.titleElem == nil
         let pickEl = sCur.sidLink ?? sCur.titleElem ?? pick
-        clickSidebarElement(pickEl, mainWin, preferAX: attempt == 0)
-        s1 = waitUntilTargetActive(mainWin, maxChecks: attempt == 0 ? 4 : 10)
+        if isModalClick && elemRect(pickEl) == nil {
+            // Search modal already closed after previous click; no point retrying a detached modal node
+            break
+        }
+        clickSidebarElement(
+            pickEl,
+            mainWin,
+            preferAX: !isModalClick && attempt == 0,
+            xBias: 0.5,
+            allowScroll: !isModalClick
+        )
+        s1 = waitUntilTargetActive(mainWin, maxChecks: (!isModalClick && attempt == 0) ? 4 : 10)
         if s1.alreadyActive {
             didSwitch = true
             break
@@ -2962,7 +3076,7 @@ if sentOk {
 '''
 
 
-def _find_precompiled_ax_dispatch_binary() -> Path | None:
+def _find_precompiled_ax_dispatch_binary(*, include_installed_apps: bool = True) -> Path | None:
     """Locate a pre-compiled SpareMonitorAXDispatch binary before ever falling back to swiftc."""
     candidates: list[Path] = []
     env_override = (os.environ.get("SPAREMONITOR_AX_BIN") or "").strip()
@@ -2975,9 +3089,10 @@ def _find_precompiled_ax_dispatch_binary() -> Path | None:
         candidates.append(here.parents[3] / "MacOS" / "SpareMonitorAXDispatch")
     # Adjacent to runtime root (e.g. bundled runtime dir)
     candidates.append(here.parent.parent / "SpareMonitorAXDispatch")
-    # Installed macOS app locations
-    candidates.append(Path("/Applications/SpareMonitor.app/Contents/MacOS/SpareMonitorAXDispatch"))
-    candidates.append(Path.home() / "Applications" / "SpareMonitor.app" / "Contents" / "MacOS" / "SpareMonitorAXDispatch")
+    if include_installed_apps:
+        # Installed macOS app locations (fallback when swiftc is unavailable in dev checkouts)
+        candidates.append(Path("/Applications/SpareMonitor.app/Contents/MacOS/SpareMonitorAXDispatch"))
+        candidates.append(Path.home() / "Applications" / "SpareMonitor.app" / "Contents" / "MacOS" / "SpareMonitorAXDispatch")
 
     for cand in candidates:
         try:
@@ -3003,40 +3118,41 @@ def _has_xcode_clt() -> bool:
 
 def _ensure_ax_dispatch_binary() -> Path | None:
     """Return pre-compiled SpareMonitorAXDispatch binary, or compile once into ~/.cache/mindboard/ (<180ms runtime)."""
-    precompiled = _find_precompiled_ax_dispatch_binary()
-    if precompiled is not None:
-        return precompiled
+    # 1. Explicit env override or sibling binary inside the running .app bundle always wins (zero-swiftc path for end users)
+    bundled = _find_precompiled_ax_dispatch_binary(include_installed_apps=False)
+    if bundled is not None:
+        return bundled
+    # 2. In a dev checkout, prefer the source-hashed cached/compiled binary so live edits take effect immediately
     src_hash = hashlib.sha256(_SWIFT_AX_DISPATCH_SRC.encode("utf-8")).hexdigest()[:10]
     bin_path = _AX_BIN_CACHE_DIR / f"ax_dispatch_{src_hash}"
     if bin_path.is_file() and os.access(bin_path, os.X_OK):
         return bin_path
     swiftc = shutil.which("swiftc")
-    if not swiftc:
-        return None
-    if swiftc == "/usr/bin/swiftc" and not _has_xcode_clt():
-        return None
-    with _ax_compile_lock:
-        if bin_path.is_file() and os.access(bin_path, os.X_OK):
-            return bin_path
-        try:
-            _AX_BIN_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            src_path = _AX_BIN_CACHE_DIR / f"ax_dispatch_{src_hash}.swift"
-            tmp_bin = _AX_BIN_CACHE_DIR / f"ax_dispatch_{src_hash}.tmp"
-            src_path.write_text(_SWIFT_AX_DISPATCH_SRC, encoding="utf-8")
-            proc = subprocess.run(
-                [swiftc, "-O", str(src_path), "-o", str(tmp_bin)],
-                capture_output=True,
-                text=True,
-                timeout=25.0,
-                check=False,
-            )
-            if proc.returncode == 0 and tmp_bin.is_file():
-                os.chmod(tmp_bin, 0o755)
-                os.replace(tmp_bin, bin_path)
+    can_compile = bool(swiftc and not (swiftc == "/usr/bin/swiftc" and not _has_xcode_clt()))
+    if can_compile and swiftc:
+        with _ax_compile_lock:
+            if bin_path.is_file() and os.access(bin_path, os.X_OK):
                 return bin_path
-        except Exception:
-            pass
-    return None
+            try:
+                _AX_BIN_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                src_path = _AX_BIN_CACHE_DIR / f"ax_dispatch_{src_hash}.swift"
+                tmp_bin = _AX_BIN_CACHE_DIR / f"ax_dispatch_{src_hash}.tmp"
+                src_path.write_text(_SWIFT_AX_DISPATCH_SRC, encoding="utf-8")
+                proc = subprocess.run(
+                    [swiftc, "-O", str(src_path), "-o", str(tmp_bin)],
+                    capture_output=True,
+                    text=True,
+                    timeout=25.0,
+                    check=False,
+                )
+                if proc.returncode == 0 and tmp_bin.is_file():
+                    os.chmod(tmp_bin, 0o755)
+                    os.replace(tmp_bin, bin_path)
+                    return bin_path
+            except Exception:
+                pass
+    # 3. Fallback to installed SpareMonitor.app binary if swiftc is unavailable or compilation failed
+    return _find_precompiled_ax_dispatch_binary(include_installed_apps=True)
 
 
 def is_accessibility_trusted() -> bool:

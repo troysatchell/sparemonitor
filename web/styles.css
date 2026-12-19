@@ -11251,6 +11251,8 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
 .web-browser-popout.minimized .web-native-viewport,
 .web-browser-popout.minimized .web-live-local-wrap,
 .web-browser-popout.minimized #btn-web-chrome,
+.web-browser-popout.minimized #btn-web-downloads,
+.web-browser-popout.minimized #web-downloads-popover,
 .web-browser-popout.minimized #btn-web-pin,
 .web-browser-popout.minimized #btn-web-ext,
 .web-browser-popout.minimized #btn-web-new-tab {
@@ -11383,6 +11385,7 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
   display: none;
 }
 .web-tab-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: calc(5px * var(--bs, 1));
@@ -11392,23 +11395,43 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-2);
+  opacity: 0.84;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: calc(12px * var(--bs, 1));
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
 }
 .web-tab-pill:hover {
-  background: var(--surface-solid);
+  background: rgba(18, 22, 36, 0.07);
+  border-color: var(--border);
   color: var(--ink);
+  opacity: 1;
+}
+[data-theme="dark"] .web-tab-pill:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
 .web-tab-pill.active {
-  background: var(--surface-solid);
-  border-color: var(--border-strong);
-  color: var(--ink);
+  background: var(--presence-title-bg, var(--presence-fill, #6b1927));
+  border-color: color-mix(in srgb, var(--presence-ink, #ffffff) 26%, var(--presence-title-bg, var(--presence-fill, #6b1927)));
+  color: var(--presence-ink, #f7edf0);
   font-weight: 600;
+  opacity: 1;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.web-tab-pill.active:hover {
+  background: var(--presence-title-bg, var(--presence-fill, #6b1927));
+  border-color: color-mix(in srgb, var(--presence-ink, #ffffff) 34%, var(--presence-title-bg, var(--presence-fill, #6b1927)));
+  color: var(--presence-ink, #f7edf0);
+  filter: brightness(1.07);
+}
+.web-tab-pill:focus-visible {
+  outline: 2px solid var(--presence-title-bg, var(--presence-fill, #6b1927));
+  outline-offset: 1px;
 }
 .web-tab-title {
   overflow: hidden;
@@ -11428,6 +11451,13 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
 .web-tab-close:hover {
   color: var(--ink);
   background: var(--surface-muted);
+}
+.web-tab-pill.active .web-tab-close {
+  color: color-mix(in srgb, var(--presence-ink, #ffffff) 76%, transparent);
+}
+.web-tab-pill.active .web-tab-close:hover {
+  color: var(--presence-ink, #ffffff);
+  background: rgba(255, 255, 255, 0.2);
 }
 .web-tab-add {
   width: 28px;
@@ -11454,6 +11484,18 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
   border-radius: 50%;
   background: #22c55e;
   flex-shrink: 0;
+}
+.web-tab-pill.active .web-tab-local-dot {
+  background: #4ade80;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.32);
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-tab-pill {
+    transition: none;
+  }
+}
+html[data-reduce-motion="on"] .web-tab-pill {
+  transition: none;
 }
 .web-live-local-wrap {
   display: inline-flex;
@@ -11596,6 +11638,213 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
 }
 :where(:root:not([data-theme="dark"])) .web-chrome-btn.no-profile {
   border-color: color-mix(in srgb, var(--sem-amber-bar) 42%, transparent);
+}
+/* Browser Downloads button & popover (appears dynamically when a download starts/exists) */
+.web-downloads-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 !important;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--ink);
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.16s ease;
+}
+.web-downloads-btn:hover,
+.web-downloads-btn.active {
+  border-color: var(--presence-title-bg, var(--presence-fill, #6b1927));
+  color: var(--ink);
+}
+.web-downloads-btn.is-done {
+  background: var(--sem-emerald-bg);
+  border-color: var(--sem-emerald-border);
+  color: var(--sem-emerald-ink);
+}
+.web-downloads-btn.is-error {
+  background: var(--sem-crimson-bg);
+  border-color: var(--sem-crimson-border);
+  color: var(--sem-crimson-ink);
+}
+.web-downloads-btn .web-dl-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.web-downloads-btn.is-downloading .web-dl-ring {
+  opacity: 1;
+}
+.web-downloads-btn .web-dl-ring-track {
+  stroke: var(--border);
+}
+.web-downloads-btn .web-dl-ring-fill {
+  stroke: var(--presence-title-bg, var(--presence-fill, #9f1239));
+  transition: stroke-dashoffset 0.16s linear;
+}
+.web-downloads-btn.is-indeterminate .web-dl-ring {
+  animation: web-dl-spin 1.1s linear infinite;
+}
+.web-downloads-btn.is-indeterminate .web-dl-ring-fill {
+  stroke-dashoffset: 52 !important;
+}
+@keyframes web-dl-spin {
+  to { transform: rotate(270deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-downloads-btn.is-indeterminate .web-dl-ring { animation: none; }
+}
+html[data-reduce-motion="on"] .web-downloads-btn.is-indeterminate .web-dl-ring {
+  animation: none;
+}
+.web-downloads-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 11px;
+  z-index: 85;
+  width: min(336px, calc(100% - 22px));
+  display: none;
+  flex-direction: column;
+  border-radius: 13px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28), 0 2px 10px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+[data-theme="dark"] .web-downloads-popover {
+  background: #222222;
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56), 0 2px 12px rgba(0, 0, 0, 0.36);
+}
+.web-downloads-popover.open {
+  display: flex;
+}
+.web-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.web-dl-title {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.web-dl-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.web-dl-head-btn {
+  padding: 3px 8px !important;
+  min-height: 24px !important;
+  font-size: 11px !important;
+  font-weight: 600;
+}
+.web-dl-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 290px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  gap: 4px;
+}
+.web-dl-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.web-dl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.web-dl-row:hover {
+  background: var(--surface-muted);
+  border-color: var(--border);
+}
+.web-dl-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.web-dl-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.web-dl-meta {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.web-dl-meta.is-error {
+  color: #ef4444;
+}
+.web-dl-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.web-dl-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--presence-title-bg, var(--presence-fill, #9f1239));
+  transition: width 0.16s linear;
+}
+.web-dl-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.web-dl-act-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--ink-2);
+  border-radius: 7px;
+  padding: 4px 7px;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.web-dl-act-btn:hover {
+  background: var(--presence-title-bg, var(--presence-fill, #6b1927));
+  border-color: transparent;
+  color: var(--presence-ink, #fff);
 }
 /* AdBlock & Plugins shield — styled with SpareMonitor's Guardrail semantic glass palette */
 .web-plugins-btn {

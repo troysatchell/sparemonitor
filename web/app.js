@@ -17305,10 +17305,18 @@
           <button type="button" class="visual-vc-btn" id="chat-vc-mute" title="Mute / Unmute" aria-label="Mute or unmute">🔊</button>
         </div>
       </div>`;
+    const baseVisSig = visualSigFor(b);
+    let visualStageKey = '';
+    let visualStageHtml = '';
+    let visualHostSig = 'empty';
+    const computeVisualHostSig = (sKey, activeIdx, collapsed) => (
+      sKey ? `${sKey}|${baseVisSig}|${activeIdx}|${collapsed ? 1 : 0}|${_curThemeKey()}` : 'empty'
+    );
     if (visuals.length) {
       const visTotal = Math.min(visuals.length, 8);
       const stageSessionKey = String(d.session_id || b.id || '');
       const stageKey = chatVisualStageKey(stageSessionKey, visuals);
+      visualStageKey = stageKey;
       const visSelectionKey = stageKey ? `${stageKey}@${Math.floor(Number((visuals[0] && visuals[0].mtime) || 0))}` : '';
       const isStageCollapsed = isChatVisualStageCollapsed(stageKey);
       const savedVisIdx = visSelectionKey ? Number(selectedChatVisualByStageKey.get(visSelectionKey) ?? 0) : 0;
@@ -17319,7 +17327,8 @@
       const heroUrl = visualMediaUrl(hero, { embed: heroIsHtml });
       const heroBrowserUrl = visualMediaUrl(hero, { embed: false });
       const heroLabel = hero.label || (heroIsHtml ? 'Interactive preview' : (heroIsVideo ? 'Latest video' : 'Latest visual'));
-      parts.push(`
+      visualHostSig = computeVisualHostSig(stageKey, activeVisIdx, isStageCollapsed);
+      visualStageHtml = `
         <div class="visual-priority-stage${isStageCollapsed ? ' is-collapsed' : ''}" id="chat-visual-stage" data-visual-stage-key="${escapeHtml(stageKey)}" data-visual-selection-key="${escapeHtml(visSelectionKey)}">
           <div class="visual-stage-frame">
             <div id="chat-hero-media" data-reveal-path="${escapeHtml(hero.path || '')}" data-reveal-root="${escapeHtml(hero.root || '')}"${isStageCollapsed ? ' aria-hidden="true"' : ''}>
@@ -17352,7 +17361,7 @@
                     ${vIsHtml
                       ? `<span class="visual-thumb-html-wrap"><span class="visual-thumb-html-glyph" aria-hidden="true">◇</span><span class="visual-thumb-html-tag">Interactive</span></span>`
                       : (vIsVideo
-                          ? `<span class="visual-thumb-video-wrap"><video muted playsinline preload="metadata" src="${escapeHtml(vUrl)}#t=0.2"></video><span class="visual-thumb-play" aria-hidden="true">▶</span></span>`
+                          ? `<span class="visual-thumb-video-wrap"><span class="visual-thumb-play" aria-hidden="true">▶</span><span class="visual-thumb-html-tag" style="position:absolute;bottom:6px;left:0;right:0;text-align:center;">Video</span></span>`
                           : `<img src="${escapeHtml(vUrl)}" alt="${escapeHtml(v.label || '')}" loading="lazy" />`)}
                     <span>${escapeHtml(v.label || '')}</span>
                   </button>
@@ -17360,7 +17369,7 @@
               }).join('')}
             </div>` : ''}
         </div>
-      `);
+      `;
     }
 
     // Interactive Question Card when the agent called ask_question / AskUserQuestion and is paused waiting ON YOU!
@@ -17670,8 +17679,20 @@
       if (doneHtml) parts.push(doneHtml);
     }
 
-    bodyEl.innerHTML = `<div class="chat-lens">${parts.join('')}</div>`;
-    wireLensInteractions(bodyEl);
+    const existingVisualHost = bodyEl.querySelector(':scope > .chat-lens > .chat-visual-host');
+    const existingCardsHost = bodyEl.querySelector(':scope > .chat-lens > .chat-cards-host');
+    const reuseVisualHost = Boolean(
+      existingVisualHost
+      && existingCardsHost
+      && existingVisualHost.dataset.visualHostSig === visualHostSig
+    );
+    if (reuseVisualHost) {
+      existingCardsHost.innerHTML = parts.join('');
+      wireLensInteractions(existingCardsHost);
+    } else {
+      bodyEl.innerHTML = `<div class="chat-lens"><div class="chat-visual-host" style="display:contents;" data-visual-host-sig="${escapeHtml(visualHostSig)}">${visualStageHtml}</div><div class="chat-cards-host" style="display:contents;">${parts.join('')}</div></div>`;
+      wireLensInteractions(bodyEl);
+    }
 
     // Hydrate & wire live Edited Markdown card inside the chat thread (Simple / Full MD + drag-to-resize)
     const chatMdGroup = bodyEl.querySelector('#rp-chat-md-group');
@@ -18438,6 +18459,7 @@
     });
 
     // Wire giant hero lightbox zoom (images) + zero-scrim inline player (videos) + Reveal in Finder + interactive filmstrip!
+    if (!reuseVisualHost) {
     const chatHeroMedia = document.getElementById('chat-hero-media');
     const chatHeroLabel = document.getElementById('chat-hero-label');
     const chatHeroHint = document.getElementById('chat-hero-hint');
@@ -18518,6 +18540,15 @@
       });
     }
     const chatVisualStage = document.getElementById('chat-visual-stage');
+    const visualHostEl = chatVisualStage ? chatVisualStage.closest('.chat-visual-host') : null;
+    const syncVisualHostSigAttr = () => {
+      if (!visualHostEl || !chatVisualStage) return;
+      const stKey = chatVisualStage.dataset.visualStageKey || visualStageKey || '';
+      const selKey = chatVisualStage.dataset.visualSelectionKey || stKey;
+      const curIdx = selKey ? Number(selectedChatVisualByStageKey.get(selKey) ?? 0) : 0;
+      const curCollapsed = chatVisualStage.classList.contains('is-collapsed');
+      visualHostEl.dataset.visualHostSig = computeVisualHostSig(stKey, Number.isInteger(curIdx) ? curIdx : 0, curCollapsed);
+    };
     const chatHeroCap = document.getElementById('chat-hero-cap');
     const chatHeroCollapse = document.getElementById('chat-hero-collapse');
     const applyStageCollapsedUi = (collapsed) => {
@@ -18547,6 +18578,7 @@
         chatHeroCollapse.setAttribute('aria-label', collapsed ? 'Show photo' : 'Hide photo');
         chatHeroCollapse.textContent = collapsed ? 'Show' : '×';
       }
+      syncVisualHostSigAttr();
     };
     if (chatHeroCollapse && chatVisualStage) {
       chatHeroCollapse.addEventListener('click', (e) => {
@@ -18576,6 +18608,7 @@
           if (selKey && btn.dataset.visIdx) {
             selectedChatVisualByStageKey.set(selKey, Math.max(0, Number(btn.dataset.visIdx) - 1));
           }
+          syncVisualHostSigAttr();
           if (nextKind === 'html') {
             chatHeroMedia.innerHTML = renderHeroEmbedHtml(nextUrl, nextLabel);
             wireHeroControls(false);
@@ -18604,6 +18637,7 @@
           }
         });
       });
+    }
     }
 
     bodyEl.querySelectorAll('.is-pop-in').forEach((el) => {
@@ -21442,7 +21476,11 @@
             }
           }
           if (out.latest_turn && out.latest_turn.ready) {
-            tgt.chat_digest.latest_turn = out.latest_turn;
+            const prevTestUrl = (tgt.chat_digest.latest_turn && tgt.chat_digest.latest_turn.test_url) || '';
+            tgt.chat_digest.latest_turn = {
+              ...out.latest_turn,
+              test_url: out.latest_turn.test_url || prevTestUrl,
+            };
           }
         });
         // Also patch briefData rows if present so Left Rail plain title & working state update live in lockstep with Right Pane
@@ -21507,7 +21545,11 @@
                   t.virtual_bubble.chat_digest.exp_future = out.future;
                 }
                 if (out.latest_turn && out.latest_turn.ready) {
-                  t.virtual_bubble.chat_digest.latest_turn = out.latest_turn;
+                  const prevVTestUrl = (t.virtual_bubble.chat_digest.latest_turn && t.virtual_bubble.chat_digest.latest_turn.test_url) || '';
+                  t.virtual_bubble.chat_digest.latest_turn = {
+                    ...out.latest_turn,
+                    test_url: out.latest_turn.test_url || prevVTestUrl,
+                  };
                 }
               }
             });
@@ -21526,10 +21568,13 @@
               if (titleEl) {
                 titleEl.innerHTML = renderInlineMd(getChatDisplayTitle(cur), { clickableFiles: false });
               }
-              renderChatLens(cur, dBodyEl);
-              renderedDrawerSig = drawerSigFor(cur);
-              renderedDrawerVisualSig = visualSigFor(cur);
-              if (prevScroll > 0) dBodyEl.scrollTop = prevScroll;
+              const nextSig = drawerSigFor(cur);
+              if (forceRefresh || nextSig !== renderedDrawerSig) {
+                renderChatLens(cur, dBodyEl);
+                renderedDrawerSig = nextSig;
+                renderedDrawerVisualSig = visualSigFor(cur);
+                if (prevScroll > 0) dBodyEl.scrollTop = prevScroll;
+              }
             } else if (out.future.plain_title) {
               const dTitleEl = document.getElementById('d-title');
               if (dTitleEl) dTitleEl.textContent = out.future.plain_title;
@@ -23669,6 +23714,16 @@
         const prevVb = virtualThreadBubbles.get(t.bubble_id) || (nodes.has(t.bubble_id) ? nodes.get(t.bubble_id).data : null);
         const wasSummaryLoading = isBubbleLoadingSummary(prevVb);
         const wasVbWorking = Boolean((prevVb && isBubbleWaitingForAgent(prevVb)) || emptyStateWorkingByBubble.has(t.bubble_id));
+        if (prevVb && prevVb.chat_digest && t.virtual_bubble && t.virtual_bubble.chat_digest) {
+          const prevCd = prevVb.chat_digest;
+          const nextCd = t.virtual_bubble.chat_digest;
+          if (prevCd.exp_future && (!nextCd.exp_future || !isIncomingExpFutureNewer(prevCd.exp_future, nextCd.exp_future))) {
+            nextCd.exp_future = prevCd.exp_future;
+          }
+          if (prevCd.latest_turn && prevCd.latest_turn.test_url && nextCd.latest_turn && !nextCd.latest_turn.test_url) {
+            nextCd.latest_turn.test_url = prevCd.latest_turn.test_url;
+          }
+        }
         virtualThreadBubbles.set(t.bubble_id, t.virtual_bubble);
         if (nodes.has(t.bubble_id)) {
           const nb = nodes.get(t.bubble_id).data;
@@ -26799,7 +26854,9 @@
             } else {
               const scrollEl = document.getElementById('d-body');
               const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
-              renderDrawer(targetBubbleEarly, { preserveMode: true });
+              if (drawerSigFor(targetBubbleEarly) !== renderedDrawerSig) {
+                renderDrawer(targetBubbleEarly, { preserveMode: true });
+              }
               renderExpAutocompleteUI(targetBubbleEarly);
               if (scrollEl) {
                 if (info.is_new_visual) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
@@ -26919,7 +26976,9 @@
             if (targetBubble && drawer && drawer.classList.contains('open') && !docDirty) {
               const scrollEl = document.getElementById('d-body');
               const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
-              renderDrawer(targetBubble, { preserveMode: true });
+              if (drawerSigFor(targetBubble) !== renderedDrawerSig) {
+                renderDrawer(targetBubble, { preserveMode: true });
+              }
               renderExpAutocompleteUI(targetBubble);
               if (scrollEl && prevScroll > 0) scrollEl.scrollTop = prevScroll;
               scheduleBriefRefresh(250);
@@ -27004,7 +27063,9 @@
             } else if (!docDirty) {
               const scrollEl = document.getElementById('d-body');
               const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
-              renderDrawer(targetBubble, { preserveMode: true });
+              if (drawerSigFor(targetBubble) !== renderedDrawerSig) {
+                renderDrawer(targetBubble, { preserveMode: true });
+              }
               if (scrollEl) {
                 if (info.is_new_visual) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
                 else if (prevScroll > 0) scrollEl.scrollTop = prevScroll;
@@ -27059,9 +27120,11 @@
         // Glide straight to the ready chat (supports both canvas bubbles and off-canvas active threads!)
         if (bid && (nodes.has(bid) || virtualThreadBubbles.has(bid))) {
           if (selectedId === bid) {
-            if (targetBubble) renderDrawer(targetBubble, { preserveMode: true });
+            if (targetBubble && drawerSigFor(targetBubble) !== renderedDrawerSig) {
+              renderDrawer(targetBubble, { preserveMode: true });
+            }
             const scrollEl = document.getElementById('d-body');
-            if (scrollEl) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+            if (scrollEl && info.is_new_visual) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
           } else {
             const prevSelectedId = selectedId;
             const prevSelectedBubble = curOpen;
@@ -27101,6 +27164,7 @@
     es.addEventListener('doc_spotlight', (ev) => {
       try {
         const info = JSON.parse(ev.data);
+        const bid = info.bubble_id;
         const targetBubbleEarly = bid ? getSelectedBubbleData(bid) : null;
         const explicitFinishedEarly = Boolean(
           !info.is_user_prompt
@@ -27128,7 +27192,9 @@
             } else {
               const scrollEl = document.getElementById('d-body');
               const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
-              renderDrawer(targetBubbleEarly, { preserveMode: true });
+              if (drawerSigFor(targetBubbleEarly) !== renderedDrawerSig) {
+                renderDrawer(targetBubbleEarly, { preserveMode: true });
+              }
               renderExpAutocompleteUI(targetBubbleEarly);
               if (scrollEl) {
                 if (info.is_new_visual) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
@@ -27139,7 +27205,6 @@
           scheduleBriefRefresh(180);
           return;
         }
-        const bid = info.bubble_id;
         const secId = info.scroll_to_id || '';
         if (bid && nodes.has(bid)) {
           const spotNode = nodes.get(bid);
@@ -27263,6 +27328,7 @@
     es.addEventListener('doc_updated', (ev) => {
       try {
         const info = JSON.parse(ev.data);
+        const bid = info.bubble_id || '';
         const targetBubbleEarly = bid ? getSelectedBubbleData(bid) : null;
         const explicitFinishedEarly = Boolean(
           !info.is_user_prompt
@@ -27290,7 +27356,9 @@
             } else {
               const scrollEl = document.getElementById('d-body');
               const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
-              renderDrawer(targetBubbleEarly, { preserveMode: true });
+              if (drawerSigFor(targetBubbleEarly) !== renderedDrawerSig) {
+                renderDrawer(targetBubbleEarly, { preserveMode: true });
+              }
               renderExpAutocompleteUI(targetBubbleEarly);
               if (scrollEl) {
                 if (info.is_new_visual) scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
@@ -30718,6 +30786,7 @@
       { el: document.getElementById('toolbar-toast'), fallbackRadius: 18, requireOpenCls: false },
       { el: document.getElementById('toast'), fallbackRadius: 18, requireOpenCls: false },
       { el: document.getElementById('web-omnibox-suggest'), fallbackRadius: 12, requireOpenCls: false },
+      { el: document.getElementById('web-downloads-popover'), fallbackRadius: 13, requireOpenCls: true },
       { el: brandMenuEl, fallbackRadius: 14, alwaysIfPresent: true },
       { el: document.getElementById('voice-hud'), fallbackRadius: 18, requireOpenCls: true },
       { el: document.getElementById('bug-popover'), fallbackRadius: 16, requireOpenCls: true },
@@ -30780,6 +30849,7 @@
     'toolbar-toast',
     'toast',
     'web-omnibox-suggest',
+    'web-downloads-popover',
     'brand-pill',
     'voice-hud',
     'bug-popover',
@@ -31279,13 +31349,19 @@
         title: webState.title || dom,
         active: true,
       }];
-      const nextActiveTab = tabs.find((t) => t && t.active) || tabs[0];
+      const hasExplicitActive = tabs.some((t) => Boolean(t && t.active));
+      const fallbackActiveId = (webState.active_tab_id && tabs.some((t) => t && t.id === webState.active_tab_id))
+        ? webState.active_tab_id
+        : ((tabs[0] && tabs[0].id) || '');
+      const isTabFocused = (t) => Boolean(t && (hasExplicitActive ? t.active : t.id === fallbackActiveId));
+      const nextActiveTab = tabs.find(isTabFocused) || tabs[0];
       const nextActiveTabId = (nextActiveTab && nextActiveTab.id) || '';
       webTabsStrip.innerHTML = tabs.map((t) => {
         const lbl = (t.title || t.domain || 'New Tab').slice(0, 22);
         const isLoc = isLocalDevUrl(t.url);
+        const focused = isTabFocused(t);
         return `
-          <div class="web-tab-pill ${t.active ? 'active' : ''}" data-wtab-id="${escapeHtml(t.id)}" role="tab" aria-selected="${t.active ? 'true' : 'false'}" title="${escapeHtml(t.url || lbl)}">
+          <div class="web-tab-pill ${focused ? 'active' : ''}" data-wtab-id="${escapeHtml(t.id)}" role="tab" tabindex="${focused ? '0' : '-1'}" aria-selected="${focused ? 'true' : 'false'}"${focused ? ' aria-current="page"' : ''} title="${escapeHtml(t.url || lbl)}">
             ${isLoc ? '<span class="web-tab-local-dot" aria-hidden="true"></span>' : ''}
             <span class="web-tab-title">${escapeHtml(lbl)}</span>
             ${tabs.length > 1 ? `<button type="button" class="web-tab-close" data-wtab-close="${escapeHtml(t.id)}" title="Close tab">×</button>` : ''}
@@ -31312,6 +31388,7 @@
               webState.tabs = webState.tabs.filter((x) => x.id !== cid);
               if (webState.tabs[0]) {
                 webState.tabs[0].active = true;
+                webState.active_tab_id = webState.tabs[0].id;
                 navigateFallbackWeb(webState.tabs[0].url);
               }
               renderWebBrowserUI();
@@ -31319,11 +31396,21 @@
             return;
           }
           const tid = pill.dataset.wtabId || '';
+          if (!tid) return;
+          if (Array.isArray(webState.tabs)) {
+            webState.tabs.forEach((x) => { if (x) x.active = (x.id === tid); });
+          }
+          webState.active_tab_id = tid;
+          renderWebBrowserUI();
           if (!postToNativeBrowser({ action: 'switchTab', tabId: tid })) {
-            webState.tabs.forEach((x) => { x.active = (x.id === tid); });
-            const picked = webState.tabs.find((x) => x.id === tid);
+            const picked = (webState.tabs || []).find((x) => x && x.id === tid);
             if (picked) navigateFallbackWeb(picked.url);
-            renderWebBrowserUI();
+          }
+        });
+        pill.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            pill.click();
           }
         });
       });
@@ -31605,6 +31692,7 @@
       const pluginsBtnEl = document.getElementById('btn-web-plugins');
       if (pluginsBtnEl) pluginsBtnEl.classList.remove('active');
     }
+    if (typeof closeDownloadsPopover === 'function') closeDownloadsPopover();
     if (wasOpen && !IS_DETACHED_BROWSER) {
       updateWebPopoutTransformOrigin(getWebBrowserLayoutRect());
     }
@@ -31963,6 +32051,7 @@
   if (btnWebPlugins) {
     btnWebPlugins.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (typeof closeDownloadsPopover === 'function') closeDownloadsPopover();
       if (webPluginsSheet && webPluginsSheet.classList.contains('open')) {
         closePluginsSheet();
       } else {
@@ -32029,8 +32118,209 @@
       }
     });
   }
+
+  // Native Browser Downloads UI (toolbar progress ring + popover + Finder reveal toast)
+  const btnWebDownloads = document.getElementById('btn-web-downloads');
+  const webDownloadsPopover = document.getElementById('web-downloads-popover');
+  const webDlListEl = document.getElementById('web-dl-list');
+  const webDlRingFill = document.getElementById('web-dl-ring-fill');
+  const btnWebDlFolder = document.getElementById('btn-web-dl-folder');
+  const btnWebDlClear = document.getElementById('btn-web-dl-clear');
+  let browserDownloadsState = { items: [], active_count: 0, downloads_dir: '' };
+  const announcedDownloadEvents = new Map();
+
+  function formatDownloadBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function closeDownloadsPopover() {
+    if (!webDownloadsPopover || !webDownloadsPopover.classList.contains('open')) return;
+    webDownloadsPopover.classList.remove('open');
+    webDownloadsPopover.setAttribute('aria-hidden', 'true');
+    if (btnWebDownloads) {
+      btnWebDownloads.classList.remove('active');
+      btnWebDownloads.setAttribute('aria-expanded', 'false');
+    }
+    syncNativeBrowserOverlayCutouts({ force: true, trackTransition: true });
+  }
+
+  function openDownloadsPopover() {
+    if (!webDownloadsPopover) return;
+    if (webChromeSheet && webChromeSheet.classList.contains('open')) closeChromeImportSheet();
+    if (webPluginsSheet && webPluginsSheet.classList.contains('open')) closePluginsSheet();
+    webDownloadsPopover.classList.add('open');
+    webDownloadsPopover.setAttribute('aria-hidden', 'false');
+    if (btnWebDownloads) {
+      btnWebDownloads.classList.add('active');
+      btnWebDownloads.setAttribute('aria-expanded', 'true');
+    }
+    renderBrowserDownloadsUI();
+    syncNativeBrowserOverlayCutouts({ force: true, trackTransition: true });
+  }
+
+  function renderBrowserDownloadsUI() {
+    const items = Array.isArray(browserDownloadsState.items) ? browserDownloadsState.items : [];
+    const activeItems = items.filter((it) => it && (it.state === 'starting' || it.state === 'downloading'));
+    const hasFinished = items.some((it) => it && it.state !== 'starting' && it.state !== 'downloading');
+    const latest = items[0] || null;
+
+    if (btnWebDownloads) {
+      btnWebDownloads.style.display = items.length ? '' : 'none';
+      const isDownloading = activeItems.length > 0;
+      let pctSum = 0;
+      let hasKnownTotal = false;
+      for (const it of activeItems) {
+        if (Number(it.total_bytes) > 0) {
+          hasKnownTotal = true;
+          pctSum += Math.max(0, Math.min(1, Number(it.progress || 0)));
+        }
+      }
+      const avgPct = hasKnownTotal ? (pctSum / activeItems.length) : 0;
+      btnWebDownloads.classList.toggle('is-downloading', isDownloading);
+      btnWebDownloads.classList.toggle('is-indeterminate', isDownloading && !hasKnownTotal);
+      btnWebDownloads.classList.toggle('is-done', !isDownloading && Boolean(latest && latest.state === 'completed'));
+      btnWebDownloads.classList.toggle('is-error', !isDownloading && Boolean(latest && latest.state === 'failed'));
+      if (webDlRingFill) {
+        const circ = 75.4;
+        const offset = isDownloading && hasKnownTotal ? (circ * (1 - avgPct)) : circ;
+        webDlRingFill.setAttribute('stroke-dashoffset', offset.toFixed(1));
+      }
+      btnWebDownloads.title = isDownloading
+        ? `Downloading ${activeItems.length} file${activeItems.length === 1 ? '' : 's'}…`
+        : (latest && latest.filename ? `Downloads — latest: ${latest.filename}` : 'Downloads');
+    }
+    if (btnWebDlClear) {
+      btnWebDlClear.style.display = hasFinished ? '' : 'none';
+    }
+    if (!webDlListEl) return;
+    if (!items.length) {
+      webDlListEl.innerHTML = '<div class="web-dl-empty">No downloads in this session yet.</div>';
+      return;
+    }
+    webDlListEl.innerHTML = items.map((it) => {
+      const name = String(it.filename || 'download');
+      const st = String(it.state || 'completed');
+      const recv = formatDownloadBytes(it.bytes_received);
+      const tot = formatDownloadBytes(it.total_bytes);
+      const pct = Math.max(0, Math.min(100, Math.round(Number(it.progress || 0) * 100)));
+      let meta = '';
+      if (st === 'starting' || st === 'downloading') {
+        meta = tot ? `${recv || '0 KB'} of ${tot} · ${pct}%` : (recv ? `${recv} · Downloading…` : 'Downloading…');
+      } else if (st === 'completed') {
+        meta = tot || recv ? `${tot || recv} · Saved to Downloads` : 'Saved to Downloads';
+      } else if (st === 'cancelled') {
+        meta = 'Cancelled';
+      } else {
+        meta = it.error ? `Failed — ${it.error}` : 'Download failed';
+      }
+      const barHtml = (st === 'starting' || st === 'downloading')
+        ? `<div class="web-dl-bar"><div class="web-dl-bar-fill" style="width:${Number(it.total_bytes) > 0 ? pct : 35}%;"></div></div>`
+        : '';
+      let actsHtml = '';
+      if (st === 'starting' || st === 'downloading') {
+        actsHtml = `<button type="button" class="web-dl-act-btn" data-dl-act="cancel" data-dl-id="${escapeHtml(it.id)}" title="Cancel download">Cancel</button>`;
+      } else if (st === 'completed') {
+        actsHtml = `
+          <button type="button" class="web-dl-act-btn" data-dl-act="reveal" data-dl-id="${escapeHtml(it.id)}" data-dl-path="${escapeHtml(it.path || '')}" title="Show in Finder">Finder</button>
+          <button type="button" class="web-dl-act-btn" data-dl-act="open" data-dl-id="${escapeHtml(it.id)}" data-dl-path="${escapeHtml(it.path || '')}" title="Open file">Open</button>
+        `;
+      }
+      return `
+        <div class="web-dl-row">
+          <div class="web-dl-row-main">
+            <div class="web-dl-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+            <div class="web-dl-meta${st === 'failed' ? ' is-error' : ''}">${escapeHtml(meta)}</div>
+            ${barHtml}
+          </div>
+          <div class="web-dl-row-actions">${actsHtml}</div>
+        </div>
+      `;
+    }).join('');
+    webDlListEl.querySelectorAll('[data-dl-act]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.dlAct || '';
+        const id = btn.dataset.dlId || '';
+        const path = btn.dataset.dlPath || '';
+        if (act === 'reveal') {
+          postToNativeBrowser({ action: 'revealDownload', id, path });
+        } else if (act === 'open') {
+          postToNativeBrowser({ action: 'openDownload', id, path });
+        } else if (act === 'cancel') {
+          postToNativeBrowser({ action: 'cancelDownload', id });
+        }
+      });
+    });
+  }
+
+  window.mindboardBrowserDownloadsUpdate = (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    browserDownloadsState = {
+      items: Array.isArray(payload.items) ? payload.items : [],
+      active_count: Number(payload.active_count || 0),
+      downloads_dir: String(payload.downloads_dir || ''),
+    };
+    renderBrowserDownloadsUI();
+
+    const ev = String(payload.event || '');
+    const item = payload.item;
+    const isResponsibleWindow = !(detachedState.browser && !IS_DETACHED_BROWSER);
+    if (!isResponsibleWindow || !item || !item.id) return;
+    const key = `${item.id}:${ev}`;
+    if (announcedDownloadEvents.has(key)) return;
+    if (ev === 'started') {
+      announcedDownloadEvents.set(key, Date.now());
+      showToast(`Downloading ${item.filename || 'file'}…`, { durationMs: 2200 });
+    } else if (ev === 'completed') {
+      announcedDownloadEvents.set(key, Date.now());
+      showToast(`Downloaded ${item.filename || 'file'}`, {
+        tone: 'sent',
+        durationMs: 5200,
+        actionLabel: 'Finder',
+        onAction: () => postToNativeBrowser({ action: 'revealDownload', id: item.id, path: item.path || '' }),
+      });
+    } else if (ev === 'failed') {
+      announcedDownloadEvents.set(key, Date.now());
+      showToast(`Download failed: ${item.filename || 'file'}`, { tone: 'error', durationMs: 4200 });
+    }
+  };
+
+  if (btnWebDownloads) {
+    btnWebDownloads.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (webDownloadsPopover && webDownloadsPopover.classList.contains('open')) {
+        closeDownloadsPopover();
+      } else {
+        openDownloadsPopover();
+      }
+    });
+  }
+  if (btnWebDlFolder) {
+    btnWebDlFolder.addEventListener('click', (e) => {
+      e.stopPropagation();
+      postToNativeBrowser({ action: 'openDownloadsFolder' });
+    });
+  }
+  if (btnWebDlClear) {
+    btnWebDlClear.addEventListener('click', (e) => {
+      e.stopPropagation();
+      postToNativeBrowser({ action: 'clearDownloads' });
+    });
+  }
+  document.addEventListener('mousedown', (e) => {
+    if (!webDownloadsPopover || !webDownloadsPopover.classList.contains('open')) return;
+    if (webDownloadsPopover.contains(e.target) || (btnWebDownloads && btnWebDownloads.contains(e.target))) return;
+    closeDownloadsPopover();
+  });
+
   if (hasNativeBrowserBridge()) {
     setTimeout(() => postToNativeBrowser({ action: 'getBrowserPlugins' }), 600);
+    setTimeout(() => postToNativeBrowser({ action: 'getDownloads' }), 650);
     setTimeout(() => { if (!chromeProfilesChecked) probeChromeProfilesSilently(); }, 750);
   } else {
     setTimeout(() => { if (!chromeProfilesChecked) probeChromeProfilesSilently(); }, 900);
@@ -32795,6 +33085,9 @@
     }
     if (boardModal && boardModal.classList.contains('open')) {
       e.preventDefault(); e.stopPropagation(); closeBoardModal(); return;
+    }
+    if (webDownloadsPopover && webDownloadsPopover.classList.contains('open')) {
+      e.preventDefault(); e.stopPropagation(); closeDownloadsPopover(); return;
     }
     if (webPluginsSheet && webPluginsSheet.classList.contains('open')) {
       e.preventDefault(); e.stopPropagation(); closePluginsSheet(); return;

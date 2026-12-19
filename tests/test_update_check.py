@@ -44,7 +44,10 @@ def test_update_check_detects_newer_release_and_caches():
         "html_url": "https://github.com/troysatchell/sparemonitor/releases/tag/v1.0.1",
         "published_at": "2026-12-20T12:00:00Z",
     }
-    with patch("mindboard.server.urllib.request.urlopen", return_value=_FakeResp(fake_release)) as mock_open:
+    with (
+        patch("mindboard.server.__version__", "1.0.0"),
+        patch("mindboard.server.urllib.request.urlopen", return_value=_FakeResp(fake_release)) as mock_open,
+    ):
         res1 = srv.check_for_app_update(force=True)
         res2 = srv.check_for_app_update(force=False)
         assert mock_open.call_count == 1
