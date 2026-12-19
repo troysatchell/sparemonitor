@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
+import urllib.request
 
 from mindboard import __version__
 from mindboard import adblock as adblock_engine
@@ -1991,6 +1992,91 @@ def _start_watcher(
     return t
 
 
+_UPDATE_RELEASES_API = "https://api.github.com/repos/troysatchell/sparemonitor/releases/latest"
+_UPDATE_DOWNLOAD_URL = "https://sparemonitor.com/download"
+_UPDATE_RELEASES_PREFIX = "https://github.com/troysatchell/sparemonitor/releases/"
+_UPDATE_CACHE_TTL_SEC = 6 * 3600
+_UPDATE_CACHE_LOCK = threading.Lock()
+_UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "payload": None}
+
+
+def _parse_semver(raw: str) -> tuple[int, ...]:
+    s = str(raw or "").strip().lstrip("vV")
+    core = re.split(r"[-+]", s, maxsplit=1)[0]
+    nums: list[int] = []
+    for part in core.split("."):
+        m = re.match(r"^(\d+)", part.strip())
+        if not m:
+            break
+        nums.append(int(m.group(1)))
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums[:4])
+
+
+def _is_newer_version(latest: str, current: str) -> bool:
+    l_clean = str(latest or "").strip().lstrip("vV")
+    c_clean = str(current or "").strip().lstrip("vV")
+    if not l_clean or not c_clean:
+        return False
+    return _parse_semver(l_clean) > _parse_semver(c_clean)
+
+
+def check_for_app_update(force: bool = False) -> dict[str, Any]:
+    now = time.time()
+    with _UPDATE_CACHE_LOCK:
+        cached = _UPDATE_CACHE.get("payload")
+        cached_ts = float(_UPDATE_CACHE.get("ts") or 0.0)
+        if not force and isinstance(cached, dict) and (now - cached_ts) < _UPDATE_CACHE_TTL_SEC:
+            return dict(cached)
+
+    base: dict[str, Any] = {
+        "ok": True,
+        "current_version": __version__,
+        "latest_version": __version__,
+        "update_available": False,
+        "download_url": _UPDATE_DOWNLOAD_URL,
+        "release_url": _UPDATE_RELEASES_PREFIX,
+        "release_name": f"SpareMonitor v{__version__}",
+        "published_at": "",
+        "checked_at": int(now),
+    }
+    try:
+        req = urllib.request.Request(
+            _UPDATE_RELEASES_API,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"SpareMonitor/{__version__}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            raw = resp.read(65536).decode("utf-8", errors="replace")
+        data = json.loads(raw) if raw else {}
+        if isinstance(data, dict):
+            tag = str(data.get("tag_name") or "").strip()
+            latest = tag.lstrip("vV") or __version__
+            html_url = str(data.get("html_url") or "").strip()
+            safe_release_url = (
+                html_url if html_url.startswith(_UPDATE_RELEASES_PREFIX) else _UPDATE_RELEASES_PREFIX
+            )
+            base.update(
+                {
+                    "latest_version": latest,
+                    "update_available": _is_newer_version(latest, __version__),
+                    "release_url": safe_release_url,
+                    "release_name": str(data.get("name") or f"SpareMonitor v{latest}").strip()[:120],
+                    "published_at": str(data.get("published_at") or "").strip()[:40],
+                }
+            )
+    except Exception:
+        base["offline"] = True
+
+    with _UPDATE_CACHE_LOCK:
+        _UPDATE_CACHE["ts"] = now
+        _UPDATE_CACHE["payload"] = dict(base)
+    return base
+
+
 def _all_boards(store: BoardStore, live_cache: dict[str, Any], enable_live: bool) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     if enable_live:
@@ -2958,6 +3044,11 @@ def make_server(
                         "has_onboarding_clip": (web_dir / "assets" / "onboarding.mp4").is_file(),
                     }
                 )
+                return
+
+            if path == "/api/update-check":
+                force_check = (query.get("force", ["0"])[0] or "0").strip().lower() in {"1", "true", "yes"}
+                self._send_json(check_for_app_update(force=force_check))
                 return
 
             if path == "/api/activity":

@@ -102,6 +102,13 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
         <path d="M8 2.5v2M11 2v2.5M14 2.5v2" />
       </svg>
     </button>
+    <div class="update-top-pill" id="app-update-pill" style="display:none;" role="status" aria-live="polite">
+      <button type="button" class="tool-btn update-top-btn" id="btn-app-update" title="Download the latest SpareMonitor release">
+        <span class="update-top-dot" aria-hidden="true"></span>
+        <span id="app-update-pill-label">update</span>
+      </button>
+      <button type="button" class="update-top-dismiss" id="btn-app-update-dismiss" title="Dismiss update notice" aria-label="Dismiss update notice">×</button>
+    </div>
    </div>
     <div class="tool-pill-grip" id="tool-pill-grip" role="separator" aria-orientation="vertical" aria-label="Drag to resize toolbar" title="Drag to resize · double-click to reset"></div>
   </div>
@@ -272,6 +279,16 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
           <span>Mark cleared chats read in Antigravity automatically</span>
         </div>
         <button type="button" class="mini-btn active" id="btn-pref-sync-agy-read">On</button>
+      </div>
+      <div class="settings-row settings-span-2" id="settings-update-section">
+        <div class="settings-label">
+          <strong>App Updates</strong>
+          <span id="settings-update-status">SpareMonitor v1.0.0 · Checks GitHub Releases quietly in the background</span>
+        </div>
+        <div class="settings-inline-actions">
+          <button type="button" class="mini-btn" id="btn-settings-check-update">Check Now</button>
+          <button type="button" class="mini-btn active" id="btn-settings-download-update" style="display:none;">Download Update</button>
+        </div>
       </div>
       <div class="settings-row settings-span-2" id="settings-onboarding-section">
         <div class="settings-label">

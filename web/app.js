@@ -6537,6 +6537,117 @@
       }
     });
   }
+
+  // Lightweight, non-blocking update check against GitHub Releases (never forces a restart)
+  const appUpdatePillEl = document.getElementById('app-update-pill');
+  const appUpdateBtn = document.getElementById('btn-app-update');
+  const appUpdateLabelEl = document.getElementById('app-update-pill-label');
+  const appUpdateDismissBtn = document.getElementById('btn-app-update-dismiss');
+  const settingsUpdateStatusEl = document.getElementById('settings-update-status');
+  const settingsCheckUpdateBtn = document.getElementById('btn-settings-check-update');
+  const settingsDownloadUpdateBtn = document.getElementById('btn-settings-download-update');
+  let latestAppUpdateInfo = null;
+
+  function openAppUpdateDownload() {
+    const url = (latestAppUpdateInfo && latestAppUpdateInfo.download_url) || 'https://sparemonitor.com/download';
+    if (typeof openWebBrowser === 'function') {
+      openWebBrowser(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  function renderAppUpdateUI(info) {
+    if (!info || typeof info !== 'object') return;
+    latestAppUpdateInfo = info;
+    const curVer = String(info.current_version || '1.0.0').trim();
+    const latestVer = String(info.latest_version || curVer).trim();
+    const hasUpdate = Boolean(info.update_available);
+    let dismissedVer = '';
+    try { dismissedVer = localStorage.getItem('mindboard_dismissed_update_v1') || ''; } catch {}
+
+    if (appUpdatePillEl) {
+      const showPill = Boolean(hasUpdate && latestVer && dismissedVer !== latestVer);
+      appUpdatePillEl.style.display = showPill ? 'inline-flex' : 'none';
+      if (appUpdateLabelEl && showPill) {
+        appUpdateLabelEl.textContent = `v${latestVer} available`;
+      }
+      if (appUpdateBtn && showPill) {
+        appUpdateBtn.title = `SpareMonitor v${latestVer} is available (you have v${curVer}) — click to download`;
+      }
+      if (typeof syncTopbarClearance === 'function') {
+        _cachedFullTopbarW = 0;
+        _cachedTopbarAt = 0;
+        syncTopbarClearance();
+      }
+    }
+    if (settingsUpdateStatusEl) {
+      if (info.offline) {
+        settingsUpdateStatusEl.textContent = `SpareMonitor v${curVer} · Offline (could not reach GitHub Releases)`;
+      } else if (hasUpdate) {
+        settingsUpdateStatusEl.textContent = `SpareMonitor v${curVer} → v${latestVer} available`;
+      } else {
+        settingsUpdateStatusEl.textContent = `SpareMonitor v${curVer} · Up to date`;
+      }
+    }
+    if (settingsDownloadUpdateBtn) {
+      settingsDownloadUpdateBtn.style.display = hasUpdate ? 'inline-flex' : 'none';
+      if (hasUpdate) settingsDownloadUpdateBtn.textContent = `Download v${latestVer}`;
+    }
+  }
+
+  async function checkForAppUpdate({ force = false, quiet = true } = {}) {
+    if (IS_DETACHED_WINDOW) return null;
+    if (!quiet && settingsCheckUpdateBtn) {
+      settingsCheckUpdateBtn.disabled = true;
+      settingsCheckUpdateBtn.textContent = 'Checking…';
+    }
+    try {
+      const res = await fetch(`/api/update-check${force ? '?force=1' : ''}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data && data.ok) {
+        renderAppUpdateUI(data);
+        if (!quiet) {
+          if (data.offline) showToast('Offline — could not check for updates');
+          else if (data.update_available) showToast(`SpareMonitor v${data.latest_version} is available`);
+          else showToast(`SpareMonitor v${data.current_version} is up to date`);
+        }
+        return data;
+      }
+    } catch {
+      if (!quiet) showToast('Could not check for updates');
+    } finally {
+      if (!quiet && settingsCheckUpdateBtn) {
+        settingsCheckUpdateBtn.disabled = false;
+        settingsCheckUpdateBtn.textContent = 'Check Now';
+      }
+    }
+    return null;
+  }
+
+  if (appUpdateBtn) appUpdateBtn.addEventListener('click', openAppUpdateDownload);
+  if (settingsDownloadUpdateBtn) settingsDownloadUpdateBtn.addEventListener('click', openAppUpdateDownload);
+  if (settingsCheckUpdateBtn) {
+    settingsCheckUpdateBtn.addEventListener('click', () => checkForAppUpdate({ force: true, quiet: false }));
+  }
+  if (appUpdateDismissBtn) {
+    appUpdateDismissBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const latestVer = String((latestAppUpdateInfo && latestAppUpdateInfo.latest_version) || '').trim();
+      if (latestVer) {
+        try { localStorage.setItem('mindboard_dismissed_update_v1', latestVer); } catch {}
+      }
+      if (appUpdatePillEl) appUpdatePillEl.style.display = 'none';
+      if (typeof syncTopbarClearance === 'function') {
+        _cachedFullTopbarW = 0;
+        _cachedTopbarAt = 0;
+        syncTopbarClearance();
+      }
+    });
+  }
+  if (!IS_DETACHED_WINDOW) {
+    setTimeout(() => { checkForAppUpdate({ force: false, quiet: true }); }, 4000);
+  }
   const studioDarkBtn = document.getElementById('btn-studio-dark');
   const studioLightBtn = document.getElementById('btn-studio-light');
   if (studioDarkBtn) studioDarkBtn.addEventListener('click', () => { applyTheme('dark'); savePreferencesPatch({ theme: 'dark' }); });
