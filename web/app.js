@@ -12683,7 +12683,7 @@
 
   function resolveBubbleFinderTarget(b) {
     if (!b || typeof b !== 'object') return null;
-    const wsFallback = (boardData && boardData.workspace_root) || '';
+    const wsFallback = (board && board.workspace_root) || '';
     if (b.category === 'repo' || b.category === 'book' || (b.repo_state && b.repo_state.root)) {
       const folderRoot = String((b.repo_state && b.repo_state.root) || b.workspace_root || b.doc_root || wsFallback || '').trim();
       if (!folderRoot) return null;
@@ -12858,7 +12858,7 @@
     const finderBtn = startEl.closest('[data-finder-path], [data-reveal-file]');
     if (finderBtn) {
       const path = String(finderBtn.dataset.finderPath || finderBtn.dataset.revealFile || '').trim();
-      const root = String(finderBtn.dataset.finderRoot || finderBtn.dataset.revealRoot || openDocRoot || (boardData && boardData.workspace_root) || '').trim();
+      const root = String(finderBtn.dataset.finderRoot || finderBtn.dataset.revealRoot || openDocRoot || (board && board.workspace_root) || '').trim();
       const isFolder = finderBtn.dataset.finderIsDir === '1';
       if (path) {
         return { path, root, isFolder, kind: isFolder ? 'folder' : 'file', label: path };
@@ -12867,7 +12867,7 @@
     const bubbleEl = startEl.closest('.bubble[data-id]');
     if (bubbleEl && bubbleEl.dataset.id) {
       const bNode = nodes.get(bubbleEl.dataset.id);
-      const bData = bNode ? bNode.data : ((boardData && Array.isArray(boardData.bubbles)) ? boardData.bubbles.find(x => x.id === bubbleEl.dataset.id) : null);
+      const bData = bNode ? bNode.data : ((board && Array.isArray(board.bubbles)) ? board.bubbles.find(x => x.id === bubbleEl.dataset.id) : null);
       const resolved = resolveBubbleFinderTarget(bData);
       if (resolved) {
         return { ...resolved, bubbleId: bubbleEl.dataset.id };
@@ -16723,7 +16723,7 @@
       return (
         (activeBubble && (activeBubble.doc_root || activeBubble.repo_root || (activeBubble.chat_details && activeBubble.chat_details.repo_root))) ||
         openDocRoot ||
-        (boardData && boardData.workspace_root) ||
+        (board && board.workspace_root) ||
         ''
       );
     };
