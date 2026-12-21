@@ -1,11 +1,7 @@
 <div align="center">
 
 <a href="https://sparemonitor.com">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://sparemonitor.com/brand/sparemonitor-mark-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://sparemonitor.com/brand/sparemonitor-mark-mono.svg" />
-    <img src="https://sparemonitor.com/brand/sparemonitor-mark-dark.svg" alt="SpareMonitor" width="76" height="72" />
-  </picture>
+  <img src="https://sparemonitor.com/brand/sparemonitor-mark-red.svg" alt="SpareMonitor" width="76" height="72" />
 </a>
 
 # SpareMonitor
@@ -38,11 +34,7 @@
 <br />
 
 <a href="https://sparemonitor.com">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://sparemonitor.com/assets/plates/wall-dark.webp" />
-    <source media="(prefers-color-scheme: light)" srcset="https://sparemonitor.com/assets/plates/wall-light.webp" />
-    <img src="https://sparemonitor.com/assets/plates/wall-dark.webp" alt="SpareMonitor running on a second screen" width="100%" />
-  </picture>
+  <img src=".github/assets/hero-workspace.png" alt="SpareMonitor workspace — spatial repo canvas, built-in Co-Pilot browser, and extended living docs panel" width="100%" />
 </a>
 
 </div>
