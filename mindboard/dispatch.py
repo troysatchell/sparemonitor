@@ -4209,16 +4209,35 @@ def capture_screen_region_to_clipboard(
         return {"ok": False, "error": str(exc)[:220], "region": region}
 
 
+def _parse_local_antigravity_port(raw_addr: str) -> int | None:
+    """Strictly validate that ANTIGRAVITY_LS_ADDRESS is local loopback (`127.0.0.1`/`localhost`/`[::1]`) and return its port."""
+    s = str(raw_addr or "").strip()
+    if not s or "/" in s or "@" in s or "?" in s or "#" in s:
+        return None
+    if s.startswith("[::1]:"):
+        host, port_s = "::1", s[6:]
+    elif ":" in s:
+        host, port_s = s.rsplit(":", 1)
+    else:
+        return None
+    if host.strip().lower() not in ("127.0.0.1", "localhost", "::1"):
+        return None
+    if not port_s.isdigit():
+        return None
+    port = int(port_s)
+    return port if 1024 <= port <= 65535 else None
+
+
 def _try_antigravity_create_conversation(
     *,
     prev_session_id: str,
     title: str,
     handoff_prompt: str,
 ) -> dict[str, Any] | None:
-    """Use documented local Antigravity ConversationService/CreateConversation if reachable."""
-    ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    """Use documented local Antigravity ConversationService/CreateConversation if reachable on loopback."""
+    ls_port = _parse_local_antigravity_port(os.environ.get("ANTIGRAVITY_LS_ADDRESS", ""))
     csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
-    if not ls_addr or not csrf:
+    if ls_port is None or not csrf:
         return None
 
     headers = {
@@ -4234,7 +4253,7 @@ def _try_antigravity_create_conversation(
     if prev_session_id:
         try:
             g_req = urllib.request.Request(
-                f"http://{ls_addr}/product.v1.ConversationService/GetConversation",
+                f"http://127.0.0.1:{ls_port}/product.v1.ConversationService/GetConversation",
                 data=json.dumps({"conversationId": prev_session_id}).encode("utf-8"),
                 headers=headers,
                 method="POST",
@@ -4261,7 +4280,7 @@ def _try_antigravity_create_conversation(
 
     try:
         c_req = urllib.request.Request(
-            f"http://{ls_addr}/product.v1.ConversationService/CreateConversation",
+            f"http://127.0.0.1:{ls_port}/product.v1.ConversationService/CreateConversation",
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",

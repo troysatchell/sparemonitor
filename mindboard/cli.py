@@ -171,7 +171,7 @@ def _cmd_browser(args: argparse.Namespace) -> int:
     action = args.browser_action
     channel = args.channel
 
-    def _call(path: str, payload: dict | None = None) -> tuple[int, dict]:
+    def _call(path: str, payload: dict | None = None, *, timeout: float = 6.0) -> tuple[int, dict]:
         if verified_port is None:
             return 0, {"ok": False, "error": f"SpareMonitor server not running or unverified on 127.0.0.1:{active_port}"}
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -188,7 +188,7 @@ def _cmd_browser(args: argparse.Namespace) -> int:
             method="POST" if data is not None else "GET",
         )
         try:
-            with opener.open(req, timeout=6.0) as resp:
+            with opener.open(req, timeout=max(2.0, float(timeout))) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
             try:
@@ -215,12 +215,12 @@ def _cmd_browser(args: argparse.Namespace) -> int:
         payload: dict = {"channel": channel, "action": "open", "url": args.target, "workspace_root": os.getcwd()}
         if args.same_tab:
             payload["same_tab"] = True
-        code, res = _call("/api/browser/act", payload)
+        code, res = _call("/api/browser/act", payload, timeout=98.0)
     elif action == "navigate":
         if not args.target:
             print(json.dumps({"ok": False, "error": "URL required for `browser navigate <url>`"}))
             return 1
-        code, res = _call("/api/browser/act", {"channel": channel, "action": "navigate", "url": args.target, "workspace_root": os.getcwd()})
+        code, res = _call("/api/browser/act", {"channel": channel, "action": "navigate", "url": args.target, "workspace_root": os.getcwd()}, timeout=98.0)
     elif action in ("new-tab", "new_tab"):
         payload = {"channel": channel, "action": "new_tab", "workspace_root": os.getcwd()}
         if args.target:
@@ -285,12 +285,34 @@ def _cmd_browser(args: argparse.Namespace) -> int:
             "network_failures": res.get("network_failures", []),
         }
     elif action == "click":
-        code, res = _call("/api/browser/act", {"channel": channel, "action": "click", "ref": args.target, "text": args.value})
+        code, res = _call("/api/browser/act", {"channel": channel, "action": "click", "ref": args.target, "text": args.value}, timeout=98.0)
+    elif action == "dblclick":
+        code, res = _call("/api/browser/act", {"channel": channel, "action": "dblclick", "ref": args.target, "text": args.value}, timeout=98.0)
+    elif action == "hover":
+        code, res = _call("/api/browser/act", {"channel": channel, "action": "hover", "ref": args.target, "text": args.value}, timeout=98.0)
     elif action == "fill":
         code, res = _call(
             "/api/browser/act",
             {"channel": channel, "action": "fill", "ref": args.target, "value": args.value or "", "submit": args.submit},
+            timeout=98.0,
         )
+    elif action == "select":
+        code, res = _call(
+            "/api/browser/act",
+            {"channel": channel, "action": "select", "ref": args.target, "value": args.value or ""},
+            timeout=98.0,
+        )
+    elif action == "upload":
+        # `sparemonitor browser upload <path> [@ref]` or `upload @ref <path>`
+        t = (args.target or "").strip()
+        v = (args.value or "").strip()
+        if t.startswith("@") and v:
+            payload = {"channel": channel, "action": "upload", "ref": t, "path": v}
+        else:
+            payload = {"channel": channel, "action": "upload", "path": t}
+            if v:
+                payload["ref" if v.startswith("@") else "selector"] = v
+        code, res = _call("/api/browser/act", payload)
     elif action == "press":
         code, res = _call("/api/browser/act", {"channel": channel, "action": "press", "key": args.target or "Enter"})
     elif action == "scroll":
@@ -299,6 +321,41 @@ def _cmd_browser(args: argparse.Namespace) -> int:
         code, res = _call("/api/browser/act", {"channel": channel, "action": "scroll", "to": to, "dy": dy})
     elif action == "eval":
         code, res = _call("/api/browser/act", {"channel": channel, "action": "eval", "expression": args.target or "document.title"})
+    elif action == "batch":
+        raw_steps = (args.target or "").strip()
+        if not raw_steps:
+            print(json.dumps({"ok": False, "error": "JSON array required for `browser batch '[{\"action\":\"click\",\"ref\":\"@e1\"}]'`"}))
+            return 1
+        try:
+            steps = json.loads(raw_steps)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": f"Invalid JSON steps for batch: {exc}"}))
+            return 1
+        if not isinstance(steps, list):
+            print(json.dumps({"ok": False, "error": "`browser batch` target must be a JSON array of step objects"}))
+            return 1
+        delay_ms = int(args.value) if (args.value and str(args.value).isdigit()) else 90
+        code, res = _call(
+            "/api/browser/act",
+            {"channel": channel, "action": "batch", "steps": steps, "step_delay_ms": delay_ms},
+            timeout=115.0,
+        )
+    elif action in ("await-human", "await_human"):
+        wait_s = max(5, min(300, int(getattr(args, "timeout", 120) or 120)))
+        gate = (args.value or "").strip() or "custom"
+        payload = {
+            "channel": channel,
+            "action": "await_human",
+            "reason": (args.target or "").strip(),
+            "gate": gate,
+            "human_timeout": wait_s,
+            "timeout": wait_s,
+        }
+        code, res = _call("/api/browser/act", payload, timeout=float(wait_s) + 8.0)
+    elif action in ("resume-human", "resume_human"):
+        code, res = _call("/api/browser/human-yield", {"action": "complete", "yield_id": (args.target or "").strip()})
+    elif action in ("cancel-human", "cancel_human"):
+        code, res = _call("/api/browser/human-yield", {"action": "cancel", "yield_id": (args.target or "").strip()})
     else:
         code, res = _call("/api/browser/act", {"channel": channel, "action": action})
 
@@ -446,21 +503,33 @@ def main(argv: list[str] | None = None) -> int:
             "snapshot",
             "read",
             "click",
+            "dblclick",
+            "hover",
             "fill",
+            "select",
+            "upload",
             "press",
             "scroll",
             "eval",
+            "batch",
             "errors",
             "reload",
             "back",
             "forward",
             "pin",
             "mode",
+            "await-human",
+            "await_human",
+            "resume-human",
+            "resume_human",
+            "cancel-human",
+            "cancel_human",
         ],
         help="Browser action to execute",
     )
-    p_br.add_argument("target", nargs="?", default="", help="URL, tab_id, @ref (e.g. @e1), screenshot path, scroll offset, JS expression, or mode")
-    p_br.add_argument("value", nargs="?", default="", help="Fill text or secondary value")
+    p_br.add_argument("target", nargs="?", default="", help="URL, tab_id, @ref (e.g. @e1), screenshot path, scroll offset, JS expression, reason, or mode")
+    p_br.add_argument("value", nargs="?", default="", help="Fill text, gate type, or secondary value")
+    p_br.add_argument("--timeout", type=int, default=120, help="Seconds to wait for `await-human` (default 120)")
     p_br.add_argument("--channel", "-c", default="web", choices=["web", "dev", "browser"], help="Legacy channel alias (all target the unified browser)")
     p_br.add_argument("--submit", action="store_true", help="Submit / press Enter after filling input")
     p_br.add_argument("--same-tab", dest="same_tab", action="store_true", help="For `open`, navigate the active tab instead of opening/reusing a tab")

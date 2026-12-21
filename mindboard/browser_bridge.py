@@ -35,18 +35,73 @@ from urllib.parse import urlparse
 VALID_CHANNELS = ("dev", "web", "browser")
 WEB_MODES = ("readonly", "copilot")
 READ_ONLY_SAFE_ACTIONS = frozenset(
-    {"status", "snapshot", "read", "console", "network", "tabs", "open", "navigate", "new_tab", "switch_tab", "screenshot"}
+    {"status", "snapshot", "read", "console", "network", "tabs", "open", "navigate", "new_tab", "switch_tab", "screenshot", "await_human"}
 )
 MUTATING_WEB_ACTIONS = frozenset(
-    {"reload", "back", "forward", "click", "fill", "press", "scroll", "select", "eval", "close_tab"}
+    {"reload", "back", "forward", "click", "dblclick", "hover", "fill", "press", "scroll", "select", "eval", "close_tab", "upload", "batch"}
 )
 
+_BLOCKED_UPLOAD_SEGMENTS = frozenset(
+    {".ssh", ".aws", ".gnupg", ".kube", ".docker", "keychains", "cookies"}
+)
+_BLOCKED_UPLOAD_BASENAMES = frozenset(
+    {".env", ".npmrc", ".netrc", ".pypirc", "credentials", "id_rsa", "id_ed25519", "id_ecdsa"}
+)
+
+
+def validate_upload_paths(payload: dict[str, Any] | None) -> tuple[list[str], str | None]:
+    """Validate local file path(s) for browser file upload.
+
+    Requires existing regular files inside the user's home directory and rejects
+    sensitive credential directories/dotfiles.
+    """
+    raw_paths: list[str] = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("paths"), list):
+            raw_paths.extend(str(p).strip() for p in payload["paths"] if str(p).strip())
+        single = str(payload.get("path") or "").strip()
+        if single and single not in raw_paths:
+            raw_paths.insert(0, single)
+    if not raw_paths:
+        return [], "Missing required `path` (or `paths`) for browser file upload."
+
+    home_real = os.path.realpath(os.path.expanduser("~"))
+    resolved: list[str] = []
+    for raw in raw_paths:
+        expanded = os.path.expanduser(raw)
+        real = os.path.realpath(expanded)
+        try:
+            rel = os.path.relpath(real, home_real)
+        except ValueError:
+            return [], f"Upload path must reside inside home directory: {raw}"
+        if rel == ".." or rel.startswith(".." + os.sep):
+            return [], f"Upload path outside home directory is blocked: {raw}"
+        parts_lower = [part.lower() for part in rel.split(os.sep)]
+        if any(part in _BLOCKED_UPLOAD_SEGMENTS for part in parts_lower):
+            return [], f"Upload from sensitive directory is blocked: {raw}"
+        base_lower = os.path.basename(real).lower()
+        if base_lower in _BLOCKED_UPLOAD_BASENAMES or base_lower.startswith(".env."):
+            return [], f"Upload of sensitive credential file is blocked: {raw}"
+        if not os.path.isfile(real):
+            return [], f"Upload file not found or not a regular file: {raw}"
+        resolved.append(real)
+    return resolved, None
+
 CHALLENGE_PATTERNS = re.compile(
-    r"\b(recaptcha|hcaptcha|cf-turnstile|cloudflare\s+turnstile|verify\s+you\s+are\s+human|are\s+you\s+a\s+robot|arkose|funcaptcha)\b",
+    r"\b(recaptcha|hcaptcha|cf-turnstile|cloudflare\s+turnstile|verify\s+you\s+are\s+human|are\s+you\s+a\s+robot|arkose|funcaptcha|datadome|captcha-delivery|perimeterx|px-captcha|awswaf|ak-challenge)\b",
     re.IGNORECASE,
 )
 PAYMENT_FIELD_PATTERNS = re.compile(
-    r"\b(cc-number|cc-csc|cc-exp|card[_-]?number|cvv|cvc|stripe-card|braintree|password|one[-_]?time[-_]?code|otp|totp|2fa|passcode|api[-_]?key)\b",
+    r"\b(cc-number|cc-csc|cc-exp|card[_-]?number|cvv|cvc|stripe-card|braintree|password|one[-_]?time[-_]?code|otp|totp|2fa|passcode|api[-_]?key|ssn|social[-_]?security|tax[-_]?id|routing[-_]?number|account[-_]?number|iban|client[-_]?secret|access[-_]?token|private[-_]?key)\b",
+    re.IGNORECASE,
+)
+DESTRUCTIVE_EXTERNAL_ACTION_PATTERNS = re.compile(
+    r"\b("
+    r"place\s+(?:your\s+)?order|complete\s+(?:your\s+)?purchase|buy\s+now|pay\s+(?:now|\$\s*\d)|"
+    r"wire\s+transfer|send\s+(?:money|payment|wire)|confirm\s+(?:payment|purchase|transfer)|"
+    r"delete\s+(?:my\s+|this\s+|your\s+)?(?:account|repository|repo|project|workspace|organization|database|cluster)|"
+    r"terminate\s+(?:account|instance)|submit\s+(?:your\s+)?application"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -56,10 +111,13 @@ PAYMENT_FIELD_PATTERNS = re.compile(
 # sub-15ms @e1/@e2 semantic refs, clean Markdown extraction, and live error telemetry.
 BROWSER_AGENT_JS = r"""
 (function() {
-  if (window.__mbAgent && window.__mbAgent._v === 3) return;
+  if (window.__mbAgent && window.__mbAgent._v === 7) return;
   const MAX_LOG = 40;
   const consoleErrors = [];
   const networkFailures = [];
+  let lastSnapId = 0;
+  let refRegistry = new Map();
+  let elOffsets = new WeakMap();
   const isLocalOrigin = (function() {
     try {
       const h = String((window.location && window.location.hostname) || '').toLowerCase();
@@ -230,9 +288,78 @@ BROWSER_AGENT_JS = r"""
     return true;
   }
 
+  function collectRoots(rootNode, ox, oy, depth, out) {
+    if (!rootNode || depth > 4) return;
+    out.push({ root: rootNode, ox: ox, oy: oy });
+    let all;
+    try {
+      all = rootNode.querySelectorAll('*');
+    } catch (_) {
+      return;
+    }
+    for (let i = 0; i < all.length; i++) {
+      const node = all[i];
+      if (node.shadowRoot) {
+        collectRoots(node.shadowRoot, ox, oy, depth + 1, out);
+      }
+      if (depth <= 2 && node.tagName && node.tagName.toLowerCase() === 'iframe') {
+        try {
+          if (!isVisible(node)) continue;
+          const cd = node.contentDocument;
+          if (cd && cd.documentElement) {
+            const fr = node.getBoundingClientRect();
+            if (fr.width >= 8 && fr.height >= 8) {
+              collectRoots(cd, ox + fr.left, oy + fr.top, depth + 1, out);
+            }
+          }
+        } catch (_) {
+          // Cross-origin iframe: leave 100% untouched for security and anti-bot stealth
+        }
+      }
+    }
+  }
+
+  function queryAllDeep(selector) {
+    const roots = [];
+    collectRoots(document, 0, 0, 0, roots);
+    const items = [];
+    for (let r = 0; r < roots.length; r++) {
+      const entry = roots[r];
+      let matched;
+      try {
+        matched = entry.root.querySelectorAll(selector);
+      } catch (_) {
+        continue;
+      }
+      for (let m = 0; m < matched.length; m++) {
+        const el = matched[m];
+        try { elOffsets.set(el, [entry.ox, entry.oy]); } catch (_) {}
+        items.push(el);
+      }
+    }
+    return items;
+  }
+
+  function computeLayerSig() {
+    const base = String(location.href || '').split('#')[0];
+    let dlgParts = [];
+    try {
+      const dlgs = queryAllDeep('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+      for (let i = 0; i < dlgs.length; i++) {
+        if (!isVisible(dlgs[i])) continue;
+        dlgParts.push((dlgs[i].id || dlgs[i].getAttribute('aria-label') || dlgs[i].tagName).slice(0, 24));
+      }
+    } catch (_) {}
+    return base + '|d:' + dlgParts.length + ':' + dlgParts.join(',');
+  }
+
   function detectGate() {
-    const captchaNodes = document.querySelectorAll(
-      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .cf-turnstile, .g-recaptcha, .h-captcha, #challenge-running'
+    const captchaNodes = queryAllDeep(
+      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], ' +
+      'iframe[src*="captcha-delivery.com"], iframe[src*="datadome"], iframe[src*="perimeterx"], ' +
+      'iframe[src*="arkoselabs"], iframe[src*="funcaptcha"], ' +
+      '.cf-turnstile, .g-recaptcha, .h-captcha, #challenge-running, ' +
+      '#px-captcha, #amzn-captcha-verify-button, awswaf-captcha, #ak-challenge, #sec-if-cpt-container'
     );
     for (let i = 0; i < captchaNodes.length; i++) {
       if (isVisibleChallengeEl(captchaNodes[i])) {
@@ -242,10 +369,10 @@ BROWSER_AGENT_JS = r"""
     const titleTxt = cleanText(document.title || '', 240);
     const bodyRaw = (document.body && document.body.innerText) || '';
     const bodyTxt = cleanText(bodyRaw.slice(0, 1600), 1600);
-    if (/\b(just a moment|attention required|verify you are human|are you a robot|cloudflare turnstile|security check required)\b/i.test(titleTxt)) {
+    if (/\b(just a moment|attention required|verify you are human|are you a robot|cloudflare turnstile|security check required|pardon our interruption|access to this page has been denied)\b/i.test(titleTxt)) {
       return 'captcha_or_challenge';
     }
-    if (bodyRaw.length < 4000 && /\b(verify you are human|are you a robot|cloudflare turnstile|security check required|complete the captcha)\b/i.test(bodyTxt)) {
+    if (bodyRaw.length < 4000 && /\b(verify you are human|are you a robot|cloudflare turnstile|security check required|complete the captcha|press and hold to confirm you are human)\b/i.test(bodyTxt)) {
       return 'captcha_or_challenge';
     }
     return '';
@@ -264,19 +391,37 @@ BROWSER_AGENT_JS = r"""
       el.getAttribute('placeholder') || '',
       el.getAttribute('aria-label') || ''
     ].join(' ');
-    return /\b(cc-number|cc-csc|cc-exp|card[_-]?number|cvv|cvc|password|one[-_]?time[-_]?code|otp|totp|2fa|passcode|api[-_]?key)\b/i.test(blob);
+    return /\b(cc-number|cc-csc|cc-exp|card[_-]?number|cvv|cvc|password|one[-_]?time[-_]?code|otp|totp|2fa|passcode|api[-_]?key|ssn|social[-_]?security|tax[-_]?id|routing[-_]?number|account[-_]?number|iban|client[-_]?secret|access[-_]?token|private[-_]?key)\b/i.test(blob);
   }
 
-  function snapshot(maxItems) {
+  function snapshot(maxItems, opts) {
     const limit = Math.max(10, Math.min(200, Number(maxItems) || 110));
-    const sel = 'a[href], button, input, textarea, select, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="combobox"], [contenteditable="true"]';
-    const nodes = document.querySelectorAll(sel);
-    const elements = [];
+    const offset = Math.max(0, Number((opts && opts.offset) || 0));
+    const viewportOnly = Boolean(opts && opts.viewport_only);
+    const vpW = window.innerWidth || 1280;
+    const vpH = window.innerHeight || 800;
+    const staleRefs = queryAllDeep('[data-mb-ref]');
+    for (let s = 0; s < staleRefs.length; s++) {
+      staleRefs[s].removeAttribute('data-mb-ref');
+    }
+    refRegistry = new Map();
+    lastSnapId += 1;
+    const snapId = 's-' + lastSnapId;
+    const sel = 'a[href], button, input, textarea, select, summary, label[for], [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="switch"], [role="combobox"], [contenteditable="true"]';
+    const nodes = queryAllDeep(sel);
+    const allMatched = [];
     let idx = 1;
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
       if (!isVisible(el)) continue;
       const tag = el.tagName.toLowerCase();
+      if (tag === 'label') {
+        const rootDoc = el.getRootNode ? el.getRootNode() : document;
+        const forId = el.getAttribute('for');
+        const ctl = (forId && rootDoc.getElementById) ? rootDoc.getElementById(forId) : el.querySelector('input');
+        const ctlType = ctl ? String(ctl.getAttribute('type') || '').toLowerCase() : '';
+        if (ctlType !== 'radio' && ctlType !== 'checkbox' && ctlType !== 'file') continue;
+      }
       const type = (el.getAttribute('type') || '').toLowerCase();
       const lbl = labelFor(el);
       const nameAttr = cleanText(el.getAttribute('name') || '', 60);
@@ -284,11 +429,17 @@ BROWSER_AGENT_JS = r"""
       const hrefAttr = tag === 'a' ? cleanText(el.href || el.getAttribute('href') || '', 200) : '';
       const isFormControl = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
       if (!isFormControl && !lbl && !phAttr && !nameAttr && !hrefAttr) continue;
+      const rInfo = rectInfoFor(el);
+      const rect = rInfo.rect || [0, 0, 0, 0];
+      if (viewportOnly && (rect[0] + rect[2] < 0 || rect[1] + rect[3] < 0 || rect[0] > vpW || rect[1] > vpH)) {
+        continue;
+      }
       const ref = '@e' + idx++;
       el.setAttribute('data-mb-ref', ref);
-      const r = el.getBoundingClientRect();
+      refRegistry.set(ref, el);
       const isPwd = type === 'password';
-      elements.push({
+      const isSens = isSensitivePaymentElement(el);
+      allMatched.push({
         ref: ref,
         tag: tag,
         role: el.getAttribute('role') || tag,
@@ -296,17 +447,17 @@ BROWSER_AGENT_JS = r"""
         label: lbl,
         name: nameAttr,
         placeholder: phAttr,
-        value: isPwd ? '••••••' : cleanText(el.value || '', 80),
+        value: (isPwd || isSens) ? '••••••' : cleanText(el.value || '', 80),
         href: hrefAttr,
         disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
         checked: typeof el.checked === 'boolean' ? el.checked : null,
-        sensitive_payment: isSensitivePaymentElement(el),
-        rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]
+        sensitive_payment: isSens,
+        rect: rect
       });
-      if (elements.length >= limit) break;
     }
+    const elements = allMatched.slice(offset, offset + limit);
     const headings = [];
-    const hNodes = document.querySelectorAll('h1, h2, h3');
+    const hNodes = queryAllDeep('h1, h2, h3');
     for (let j = 0; j < hNodes.length && headings.length < 24; j++) {
       if (!isVisible(hNodes[j])) continue;
       const ht = cleanText(hNodes[j].innerText || hNodes[j].textContent, 140);
@@ -315,15 +466,20 @@ BROWSER_AGENT_JS = r"""
     const selection = cleanText((window.getSelection && window.getSelection().toString()) || '', 1200);
     return {
       ok: true,
+      snap_id: snapId,
+      layer_sig: computeLayerSig(),
       url: String(location.href || ''),
       title: String(document.title || ''),
       gate: detectGate(),
       selection: selection,
       headings: headings,
       elements: elements,
+      total_elements: allMatched.length,
+      offset: offset,
+      has_more: (offset + elements.length) < allMatched.length,
       console_errors: consoleErrors.slice(-15),
       network_failures: networkFailures.slice(-15),
-      viewport: { width: window.innerWidth, height: window.innerHeight, scrollY: Math.round(window.scrollY || 0) }
+      viewport: { width: vpW, height: vpH, scrollY: Math.round(window.scrollY || 0) }
     };
   }
 
@@ -393,32 +549,49 @@ BROWSER_AGENT_JS = r"""
     };
   }
 
+  function findByRefAttr(normRef) {
+    const clean = normRef.replace(/"/g, '');
+    const regEl = refRegistry.get(clean);
+    if (regEl) return regEl;
+    const found = queryAllDeep('[data-mb-ref="' + clean + '"]');
+    return found.length > 0 ? found[0] : null;
+  }
+
   function resolveTarget(cmd) {
     const ref = String(cmd.ref || '').trim();
     if (ref) {
       const normRef = ref.startsWith('@') ? ref : ('@' + ref);
-      let el = document.querySelector('[data-mb-ref="' + normRef.replace(/"/g, '') + '"]');
-      if (!el) {
+      let el = findByRefAttr(normRef);
+      if (!el && lastSnapId === 0) {
+        // Cold call on an unsnapshotted document: index once safely
         snapshot(140);
-        el = document.querySelector('[data-mb-ref="' + normRef.replace(/"/g, '') + '"]');
+        el = findByRefAttr(normRef);
       }
-      if (el) return el;
+      if (!el || !el.isConnected || !isVisible(el)) {
+        return { __staleRef: normRef };
+      }
+      return el;
     }
     if (cmd.selector) {
-      return document.querySelector(String(cmd.selector));
+      const deepHits = queryAllDeep(String(cmd.selector));
+      for (let i = 0; i < deepHits.length; i++) {
+        if (isVisible(deepHits[i])) return deepHits[i];
+      }
+      return deepHits.length > 0 ? deepHits[0] : null;
     }
     if (cmd.text) {
-      const snap = snapshot(140);
+      const snap = snapshot(160);
       const needle = String(cmd.text).toLowerCase();
       const hit = snap.elements.find(function(it) { return (it.label || '').toLowerCase().includes(needle); });
-      if (hit) return document.querySelector('[data-mb-ref="' + hit.ref + '"]');
+      if (hit) return findByRefAttr(hit.ref);
     }
     return null;
   }
 
   function setNativeValue(el, val) {
     const tag = el.tagName.toLowerCase();
-    const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    const proto = tag === 'textarea' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
     const desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
     if (desc && desc.set) desc.set.call(el, val);
     else el.value = val;
@@ -426,9 +599,64 @@ BROWSER_AGENT_JS = r"""
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  function fillContentEditable(el, val) {
+    const doc = el.ownerDocument || document;
+    const win = doc.defaultView || window;
+    const strVal = String(val ?? '');
+    try {
+      el.focus({ preventScroll: true });
+      const sel = win.getSelection && win.getSelection();
+      if (sel && doc.createRange) {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      if (typeof doc.execCommand === 'function') {
+        const ok = strVal === ''
+          ? doc.execCommand('delete', false, null)
+          : doc.execCommand('insertText', false, strVal);
+        if (ok) return;
+      }
+    } catch (_) {}
+    try {
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: strVal }));
+    } catch (_) {}
+    el.textContent = strVal;
+    try {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: strVal }));
+    } catch (_) {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function rectInfoFor(el) {
+    if (!el || !el.getBoundingClientRect) return { rect: null, point: null };
+    const r = el.getBoundingClientRect();
+    const off = elOffsets.get(el) || [0, 0];
+    const x = Math.round(r.left + off[0]);
+    const y = Math.round(r.top + off[1]);
+    const w = Math.max(1, Math.round(r.width));
+    const h = Math.max(1, Math.round(r.height));
+    return {
+      rect: [x, y, w, h],
+      point: [Math.round(x + w * 0.5), Math.round(y + h * 0.5)]
+    };
+  }
+
+  function staleRefErrorResponse(staleRef) {
+    const fresh = snapshot(90);
+    fresh.ok = false;
+    fresh.status = 'stale_ref';
+    fresh.stale_ref = staleRef;
+    fresh.error = 'Element ' + staleRef + ' changed or disappeared after a page update — inspect the fresh @e1 snapshot below.';
+    return fresh;
+  }
+
   function act(cmd) {
     const action = String((cmd && cmd.action) || 'snapshot');
-    if (action === 'snapshot') return snapshot(cmd.limit);
+    const wantSnap = !(cmd && cmd._no_auto_snapshot);
+    if (action === 'snapshot') return snapshot(cmd.limit, { offset: cmd.offset, viewport_only: cmd.viewport_only });
     if (action === 'read') return readMarkdown(cmd.max_chars);
     if (action === 'console') return { ok: true, url: String(location.href || ''), console_errors: consoleErrors.slice() };
     if (action === 'network') return { ok: true, url: String(location.href || ''), network_failures: networkFailures.slice() };
@@ -444,28 +672,85 @@ BROWSER_AGENT_JS = r"""
     }
 
     if (action === 'scroll') {
+      let scrolledInfo = { rect: null, point: [Math.round(window.innerWidth * 0.5), Math.round(window.innerHeight * 0.5)] };
       if (cmd.to === 'top') window.scrollTo({ top: 0, behavior: 'instant' });
       else if (cmd.to === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
       else if (cmd.ref || cmd.selector) {
         const t = resolveTarget(cmd);
+        if (t && t.__staleRef) return staleRefErrorResponse(t.__staleRef);
         if (!t) return { ok: false, error: 'Scroll target not found' };
         t.scrollIntoView({ block: 'center', behavior: 'instant' });
+        scrolledInfo = rectInfoFor(t);
       } else {
         window.scrollBy({ left: Number(cmd.dx) || 0, top: Number(cmd.dy) || 480, behavior: 'instant' });
       }
-      return snapshot(80);
+      const baseScroll = wantSnap ? snapshot(80) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+      baseScroll.action = 'scroll';
+      baseScroll.rect = scrolledInfo.rect;
+      baseScroll.point = scrolledInfo.point;
+      return baseScroll;
     }
 
     if (action === 'press') {
-      const key = String(cmd.key || 'Enter');
-      const active = document.activeElement || document.body;
-      active.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true }));
-      active.dispatchEvent(new KeyboardEvent('keyup', { key: key, bubbles: true }));
-      if (key === 'Enter' && active && active.form) {
-        if (active.form.requestSubmit) active.form.requestSubmit();
-        else active.form.submit();
+      const rawKey = String(cmd.key || 'Enter');
+      const isShiftTab = rawKey === 'Shift+Tab' || (rawKey === 'Tab' && Boolean(cmd.shift));
+      const key = isShiftTab ? 'Tab' : (rawKey === 'Space' ? ' ' : rawKey);
+      const codeMap = { Enter: 'Enter', Escape: 'Escape', Tab: 'Tab', Backspace: 'Backspace', ' ': 'Space', ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp' };
+      const keyCodeMap = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ' ': 32, ArrowDown: 40, ArrowUp: 38 };
+      let active = document.activeElement || document.body;
+      if (active && active.tagName && active.tagName.toLowerCase() === 'iframe') {
+        try { if (active.contentDocument && active.contentDocument.activeElement) active = active.contentDocument.activeElement; } catch (_) {}
       }
-      return snapshot(80);
+      let pInfo = active && active !== document.body ? rectInfoFor(active) : { rect: null, point: [Math.round(window.innerWidth * 0.5), Math.round(window.innerHeight * 0.5)] };
+      const kbInit = { key: key, code: codeMap[key] || key, keyCode: keyCodeMap[key] || 0, which: keyCodeMap[key] || 0, shiftKey: isShiftTab, bubbles: true, cancelable: true };
+      const notCancelled = active.dispatchEvent(new KeyboardEvent('keydown', kbInit));
+      if (key === 'Escape') {
+        document.dispatchEvent(new KeyboardEvent('keydown', kbInit));
+      }
+      if (notCancelled) {
+        if (key === 'Tab') {
+          const tabbables = queryAllDeep('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]')
+            .filter(isVisible);
+          if (tabbables.length > 0) {
+            const curIdx = tabbables.indexOf(active);
+            const nextIdx = curIdx < 0 ? 0 : (curIdx + (isShiftTab ? -1 : 1) + tabbables.length) % tabbables.length;
+            try { tabbables[nextIdx].focus(); } catch (_) {}
+            active = tabbables[nextIdx];
+            pInfo = rectInfoFor(active);
+          }
+        } else if (key === 'Backspace' && active && !isSensitivePaymentElement(active)) {
+          const aTag = (active.tagName || '').toLowerCase();
+          if (aTag === 'input' || aTag === 'textarea') {
+            const curV = String(active.value || '');
+            const s0 = typeof active.selectionStart === 'number' ? active.selectionStart : curV.length;
+            const s1 = typeof active.selectionEnd === 'number' ? active.selectionEnd : curV.length;
+            const nextV = s0 !== s1 ? (curV.slice(0, s0) + curV.slice(s1)) : curV.slice(0, Math.max(0, s0 - 1));
+            setNativeValue(active, nextV);
+          } else if (active.isContentEditable) {
+            try { (active.ownerDocument || document).execCommand('delete', false, null); } catch (_) {}
+          }
+        } else if (key === ' ' && active) {
+          const aTag = (active.tagName || '').toLowerCase();
+          const aRole = (active.getAttribute && active.getAttribute('role')) || '';
+          const aType = (active.getAttribute && (active.getAttribute('type') || '').toLowerCase()) || '';
+          if (aTag === 'button' || (aTag === 'input' && (aType === 'checkbox' || aType === 'radio' || aType === 'button' || aType === 'submit')) || aRole === 'checkbox' || aRole === 'switch' || aRole === 'button') {
+            active.click();
+          }
+        } else if (key === 'Enter' && active && active.form) {
+          if (active.form.requestSubmit) active.form.requestSubmit();
+          else active.form.submit();
+        }
+      }
+      active.dispatchEvent(new KeyboardEvent('keyup', kbInit));
+      if (key === 'Escape') {
+        document.dispatchEvent(new KeyboardEvent('keyup', kbInit));
+      }
+      const basePress = wantSnap ? snapshot(80) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+      basePress.action = 'press';
+      basePress.key = rawKey;
+      basePress.rect = pInfo.rect;
+      basePress.point = pInfo.point;
+      return basePress;
     }
 
     if (action === 'eval') {
@@ -485,10 +770,15 @@ BROWSER_AGENT_JS = r"""
       }
     }
 
-    if (action === 'click' || action === 'fill' || action === 'select') {
-      const el = resolveTarget(cmd);
+    if (action === 'upload') {
+      let el = resolveTarget(cmd);
+      if (el && el.__staleRef) return staleRefErrorResponse(el.__staleRef);
       if (!el) {
-        return { ok: false, error: 'Target element not found (' + (cmd.ref || cmd.selector || cmd.text || '') + ')' };
+        const fileInputs = queryAllDeep('input[type="file"]:not([disabled]), input[type="file"]');
+        el = fileInputs.length > 0 ? fileInputs[0] : null;
+      }
+      if (!el) {
+        return { ok: false, error: 'File upload input not found on page (' + (cmd.ref || cmd.selector || cmd.text || 'input[type="file"]') + ')' };
       }
       if (isSensitivePaymentElement(el)) {
         return {
@@ -498,44 +788,152 @@ BROWSER_AGENT_JS = r"""
           error: 'Sensitive payment, password, or 2FA input detected. Yielding to user to complete directly in SpareMonitor.'
         };
       }
+      try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
+      const upInfo = rectInfoFor(el);
+      try { el.focus({ preventScroll: true }); } catch (_) {}
+      el.click();
+      return {
+        ok: true,
+        action: 'upload',
+        target: labelFor(el) || el.getAttribute('name') || el.getAttribute('id') || 'input[type="file"]',
+        rect: upInfo.rect,
+        point: upInfo.point,
+        layer_sig: computeLayerSig(),
+        url: String(location.href || '')
+      };
+    }
+
+    if (action === 'click' || action === 'dblclick' || action === 'hover' || action === 'fill' || action === 'select') {
+      const el = resolveTarget(cmd);
+      if (el && el.__staleRef) return staleRefErrorResponse(el.__staleRef);
+      if (!el) {
+        return { ok: false, error: 'Target element not found (' + (cmd.ref || cmd.selector || cmd.text || '') + ')' };
+      }
+      if (action !== 'hover' && isSensitivePaymentElement(el)) {
+        return {
+          ok: false,
+          status: 'yield_to_human',
+          gate: 'payment_field',
+          error: 'Sensitive payment, password, or 2FA input detected. Yielding to user to complete directly in SpareMonitor.'
+        };
+      }
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      if (action === 'click') {
+      const info = rectInfoFor(el);
+      const cx = info.point ? info.point[0] : 0;
+      const cy = info.point ? info.point[1] : 0;
+      const tgtLabel = labelFor(el) || cmd.ref || cmd.selector;
+      const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+      const evOpts = { bubbles: true, cancelable: true, view: win, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+
+      if (action === 'hover') {
+        const hoverOpts = { ...evOpts, buttons: 0 };
+        if (typeof win.PointerEvent === 'function') {
+          el.dispatchEvent(new win.PointerEvent('pointerenter', { ...hoverOpts, bubbles: false }));
+          el.dispatchEvent(new win.PointerEvent('pointerover', hoverOpts));
+          el.dispatchEvent(new win.PointerEvent('pointermove', hoverOpts));
+        }
+        el.dispatchEvent(new win.MouseEvent('mouseenter', { ...hoverOpts, bubbles: false }));
+        el.dispatchEvent(new win.MouseEvent('mouseover', hoverOpts));
+        el.dispatchEvent(new win.MouseEvent('mousemove', hoverOpts));
+        const out = wantSnap ? snapshot(85) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+        out.ok = true;
+        out.action = 'hover';
+        out.target = tgtLabel;
+        out.rect = info.rect;
+        out.point = info.point;
+        return out;
+      }
+
+      if (action === 'click' || action === 'dblclick') {
+        const isDouble = action === 'dblclick' || Boolean(cmd.double);
         try { el.focus({ preventScroll: true }); } catch (_) {}
-        ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function(evName) {
-          el.dispatchEvent(new MouseEvent(evName, { bubbles: true, cancelable: true, view: window }));
-        });
+        if (typeof win.PointerEvent === 'function') {
+          el.dispatchEvent(new win.PointerEvent('pointerover', evOpts));
+          el.dispatchEvent(new win.PointerEvent('pointerdown', evOpts));
+        }
+        el.dispatchEvent(new win.MouseEvent('mouseover', evOpts));
+        el.dispatchEvent(new win.MouseEvent('mousedown', evOpts));
+        if (typeof win.PointerEvent === 'function') {
+          el.dispatchEvent(new win.PointerEvent('pointerup', { ...evOpts, buttons: 0 }));
+        }
+        el.dispatchEvent(new win.MouseEvent('mouseup', { ...evOpts, buttons: 0 }));
         el.click();
-        return { ok: true, action: 'click', target: labelFor(el) || cmd.ref || cmd.selector, url: String(location.href || '') };
+        if (isDouble) {
+          if (typeof win.PointerEvent === 'function') {
+            el.dispatchEvent(new win.PointerEvent('pointerdown', { ...evOpts, detail: 2 }));
+            el.dispatchEvent(new win.PointerEvent('pointerup', { ...evOpts, buttons: 0, detail: 2 }));
+          }
+          el.dispatchEvent(new win.MouseEvent('mousedown', { ...evOpts, detail: 2 }));
+          el.dispatchEvent(new win.MouseEvent('mouseup', { ...evOpts, buttons: 0, detail: 2 }));
+          el.click();
+          el.dispatchEvent(new win.MouseEvent('dblclick', { ...evOpts, buttons: 0, detail: 2 }));
+        }
+        const out = wantSnap ? snapshot(85) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+        out.ok = true;
+        out.action = isDouble ? 'dblclick' : 'click';
+        out.target = tgtLabel;
+        out.rect = info.rect;
+        out.point = info.point;
+        return out;
       }
       if (action === 'fill') {
         try { el.focus({ preventScroll: true }); } catch (_) {}
         if (el.isContentEditable) {
-          el.textContent = String(cmd.value ?? '');
-          el.dispatchEvent(new Event('input', { bubbles: true }));
+          fillContentEditable(el, cmd.value);
         } else {
           setNativeValue(el, String(cmd.value ?? ''));
         }
         if (cmd.submit) {
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           if (el.form) {
             if (el.form.requestSubmit) el.form.requestSubmit();
             else el.form.submit();
           }
         }
-        return { ok: true, action: 'fill', target: labelFor(el) || cmd.ref || cmd.selector, submitted: Boolean(cmd.submit) };
+        const out = (wantSnap && cmd.submit) ? snapshot(85) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+        out.ok = true;
+        out.action = 'fill';
+        out.target = tgtLabel;
+        out.submitted = Boolean(cmd.submit);
+        out.rect = info.rect;
+        out.point = info.point;
+        return out;
       }
       if (action === 'select') {
-        el.value = String(cmd.value ?? '');
+        const want = String(cmd.value ?? '').trim();
+        const wantLow = want.toLowerCase();
+        let matchedOpt = null;
+        if (el.options && el.options.length > 0) {
+          const optsArr = Array.from(el.options);
+          matchedOpt =
+            optsArr.find(function(o) { return o.value === want; }) ||
+            optsArr.find(function(o) { return String(o.value || '').toLowerCase() === wantLow; }) ||
+            optsArr.find(function(o) { return cleanText(o.text || o.label || '', 120).toLowerCase() === wantLow; }) ||
+            optsArr.find(function(o) { return wantLow && cleanText(o.text || o.label || '', 120).toLowerCase().includes(wantLow); });
+        }
+        if (matchedOpt) {
+          el.value = matchedOpt.value;
+        } else {
+          el.value = want;
+        }
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
-        return { ok: true, action: 'select', value: el.value };
+        const out = wantSnap ? snapshot(85) : { ok: true, url: String(location.href || ''), layer_sig: computeLayerSig() };
+        out.ok = true;
+        out.action = 'select';
+        out.target = tgtLabel;
+        out.value = el.value;
+        out.selected_label = matchedOpt ? cleanText(matchedOpt.text || matchedOpt.label || '', 120) : '';
+        out.rect = info.rect;
+        out.point = info.point;
+        return out;
       }
     }
 
     return { ok: false, error: 'Unsupported browser action: ' + action };
   }
 
-  window.__mbAgent = { _v: 3, snapshot: snapshot, read: readMarkdown, act: act };
+  window.__mbAgent = { _v: 7, snapshot: snapshot, read: readMarkdown, act: act };
 })();
 """.strip()
 
@@ -705,16 +1103,25 @@ class BrowserBridge:
     ON (with optional Read-Only toggle in-pane).
     """
 
-    def __init__(self, default_mode: str = "copilot") -> None:
+    def __init__(self, default_mode: str = "copilot", *, confirm_destructive: bool = True) -> None:
         self._lock = threading.Lock()
+        self._act_lock = threading.RLock()
+        self._act_owner_tid: int | None = None
         self._pending: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         self._agent_opened_tab_ids: set[str] = set()
+        self._human_yield: dict[str, Any] | None = None
+        self._human_yield_ev = threading.Event()
+        self._human_yield_resolution: dict[str, Any] = {}
+        self._approved_destructive: dict[str, float] = {}
+        self._confirm_destructive: bool = bool(confirm_destructive)
+        self._last_live_client_at: float = 0.0
         init_mode = str(default_mode or "copilot").strip().lower()
         if init_mode not in WEB_MODES:
             init_mode = "copilot"
         self._state: dict[str, Any] = {
             "channel": "web",
             "mode": init_mode,  # external web mode: 'copilot' (default) | 'readonly' (localhost is always autonomous R/W)
+            "confirm_destructive": self._confirm_destructive,
             "open": False,
             "engine": "web-fallback",  # upgraded to 'macos-wkwebview' when native bridge connects
             "viewport": "desktop",
@@ -724,6 +1131,8 @@ class BrowserBridge:
             "markdown": "",
             "headings": [],
             "elements": [],
+            "snap_id": "",
+            "layer_sig": "",
             "console_errors": [],
             "network_failures": [],
             "tabs": [],
@@ -740,6 +1149,8 @@ class BrowserBridge:
             st["effective_mode"] = "autonomous"
         else:
             st["effective_mode"] = "autonomous" if st["is_local"] else st.get("mode", "copilot")
+        st["confirm_destructive"] = bool(self._confirm_destructive)
+        st["human_yield"] = dict(self._human_yield) if isinstance(self._human_yield, dict) else None
         return st
 
     def get_status(self, channel: str | None = None) -> dict[str, Any]:
@@ -757,12 +1168,16 @@ class BrowserBridge:
                 "web": web_snap,
             }
 
-    def set_web_mode(self, mode: str) -> dict[str, Any]:
-        norm = str(mode or "").strip().lower()
-        if norm not in WEB_MODES:
-            raise ValueError(f"mode must be one of {WEB_MODES}")
+    def set_web_mode(self, mode: str | None = None, *, confirm_destructive: bool | None = None) -> dict[str, Any]:
         with self._lock:
-            self._state["mode"] = norm
+            if mode is not None and str(mode).strip():
+                norm = str(mode).strip().lower()
+                if norm not in WEB_MODES:
+                    raise ValueError(f"mode must be one of {WEB_MODES}")
+                self._state["mode"] = norm
+            if confirm_destructive is not None:
+                self._confirm_destructive = bool(confirm_destructive)
+                self._state["confirm_destructive"] = self._confirm_destructive
             self._state["updated_at"] = time.time()
             return self._snapshot_for_channel("web")
 
@@ -782,6 +1197,8 @@ class BrowserBridge:
                 "markdown",
                 "headings",
                 "elements",
+                "snap_id",
+                "layer_sig",
                 "console_errors",
                 "network_failures",
                 "tabs",
@@ -791,14 +1208,63 @@ class BrowserBridge:
                     st[key] = patch[key]
             if "mode" in patch and patch["mode"] in WEB_MODES:
                 st["mode"] = patch["mode"]
+            if patch.get("engine") == "macos-wkwebview" or patch.get("open"):
+                self._last_live_client_at = time.time()
             st["updated_at"] = time.time()
             return self._snapshot_for_channel(ch)
+
+    def get_human_yield(self) -> dict[str, Any] | None:
+        with self._lock:
+            return dict(self._human_yield) if isinstance(self._human_yield, dict) else None
+
+    def resolve_human_yield(
+        self,
+        yield_id: str | None = None,
+        *,
+        action: str = "complete",
+        resolution: str = "",
+        broadcast_fn: Callable[[str, Any], None] | None = None,
+    ) -> dict[str, Any]:
+        norm_act = "cancel" if str(action or "").strip().lower() in ("cancel", "stop", "abort", "dismiss") else "complete"
+        norm_res = str(resolution or ("user_cancelled" if norm_act == "cancel" else "user_confirmed")).strip()
+        with self._lock:
+            cur = self._human_yield
+            if not cur:
+                return {"ok": True, "active": False, "already_resolved": True}
+            req_yid = str(yield_id or "").strip()
+            cur_yid = str(cur.get("yield_id") or "")
+            if req_yid and cur_yid and req_yid != cur_yid:
+                return {"ok": False, "error": "Stale yield_id", "active_yield_id": cur_yid}
+            self._human_yield_resolution = {
+                "yield_id": cur_yid,
+                "action": norm_act,
+                "resolution": norm_res,
+                "resolved_at": time.time(),
+            }
+            self._human_yield = None
+            self._human_yield_ev.set()
+        if broadcast_fn is not None:
+            try:
+                broadcast_fn(
+                    "browser_human_yield",
+                    {
+                        "active": False,
+                        "yield_id": cur_yid,
+                        "action": norm_act,
+                        "resolution": norm_res,
+                    },
+                )
+            except Exception:
+                pass
+        return {"ok": True, "active": False, "yield_id": cur_yid, "action": norm_act, "resolution": norm_res}
 
     def check_permission(self, channel: str, action: str, payload: dict[str, Any] | None = None) -> tuple[bool, dict[str, Any] | None]:
         ch = str(channel or "web").strip().lower()
         act = str(action or "snapshot").strip().lower()
         if ch not in VALID_CHANNELS:
             return False, {"ok": False, "error": f"Unknown browser channel: {ch} (expected 'web', 'dev', or 'browser')"}
+        if act == "await_human":
+            return True, None
 
         # Guardrail 1: never automate CAPTCHA / anti-bot challenges or raw payment card inputs
         blob = " ".join(
@@ -838,6 +1304,20 @@ class BrowserBridge:
                         "Use localhost/local previews or set SPAREMONITOR_ALLOW_EXTERNAL_EVAL=1 to opt in."
                     ),
                 }
+
+        # Guardrail 1c: validate upload file paths before dispatching to native WKWebView
+        if act == "upload":
+            resolved_paths, err = validate_upload_paths(payload)
+            if err:
+                return False, {
+                    "ok": False,
+                    "status": "upload_blocked",
+                    "channel": "web",
+                    "error": err,
+                }
+            if isinstance(payload, dict):
+                payload["paths"] = resolved_paths
+                payload["path"] = resolved_paths[0]
 
         # Guardrail 2: Automatic Per-Origin Safety Boundary
         # - Localhost / 127.0.0.1 / /preview-file/ origins are automatically Agent R/W
@@ -893,14 +1373,421 @@ class BrowserBridge:
             ev, box = entry
             box.update(result if isinstance(result, dict) else {"ok": True, "result": result})
             patch: dict[str, Any] = {}
-            for k in ("url", "title", "selection", "markdown", "headings", "elements", "console_errors", "network_failures", "tabs", "active_tab_id", "engine"):
+            for k in ("url", "title", "selection", "markdown", "headings", "elements", "snap_id", "layer_sig", "console_errors", "network_failures", "tabs", "active_tab_id", "engine"):
                 if k in box and box[k] is not None:
                     patch[k] = box[k]
             if patch:
                 self._state.update(patch)
                 self._state["updated_at"] = time.time()
+            self._last_live_client_at = time.time()
             ev.set()
             return True
+
+    @staticmethod
+    def _default_human_reason(gate: str) -> str:
+        g = str(gate or "custom").strip().lower()
+        if g == "captcha_or_challenge":
+            return "Complete the verification check below — agent resumes automatically once cleared."
+        if g == "payment_field":
+            return "Enter password, 2FA, or payment details below, then click Resume Agent."
+        if g == "login_or_2fa":
+            return "Sign in or approve 2FA below, then click Resume Agent."
+        if g == "confirm_destructive":
+            return "Review this high-impact action below, then click Approve Action to proceed."
+        return "Complete this step in SpareMonitor, then click Resume Agent."
+
+    @staticmethod
+    def _looks_like_auth_url(raw_url: str) -> bool:
+        try:
+            p = (urlparse(str(raw_url or "")).path or "").lower()
+        except Exception:
+            p = str(raw_url or "").lower()
+        return bool(re.search(r"(?:^|/)(?:login|signin|sign-in|auth|oauth|2fa|mfa|otp|verify|challenge|sso)(?:/|$|\?)", p))
+
+    def await_human_handoff(
+        self,
+        channel: str,
+        broadcast_fn: Callable[[str, Any], None],
+        *,
+        gate: str = "custom",
+        reason: str = "",
+        url: str = "",
+        tab_id: str = "",
+        timeout: float = 90.0,
+        poll_interval: float = 1.1,
+    ) -> dict[str, Any]:
+        ch = "dev" if str(channel or "web").strip().lower() == "dev" else "web"
+        norm_gate = str(gate or "custom").strip().lower()
+        if norm_gate not in ("captcha_or_challenge", "payment_field", "login_or_2fa", "confirm_destructive", "custom"):
+            norm_gate = "custom"
+        wait_s = max(1.0, min(300.0, float(timeout or 90.0)))
+        step_s = max(0.08, min(2.5, float(poll_interval or 1.1)))
+
+        with self._lock:
+            cur_url = str(url or self._state.get("url") or "").strip()
+            cur_tab_id = str(tab_id or self._state.get("active_tab_id") or "").strip()
+            cur_title = str(self._state.get("title") or "").strip()
+            self._state["open"] = True
+
+        domain = domain_label_for_url(cur_url) if cur_url else "current page"
+        msg_reason = str(reason or "").strip() or self._default_human_reason(norm_gate)
+        yid = f"hy-{uuid.uuid4().hex[:10]}"
+        started_wall = time.time()
+        yield_meta: dict[str, Any] = {
+            "active": True,
+            "yield_id": yid,
+            "channel": ch,
+            "gate": norm_gate,
+            "reason": msg_reason,
+            "url": cur_url,
+            "domain": domain,
+            "title": cur_title,
+            "tab_id": cur_tab_id,
+            "timeout_s": round(wait_s, 1),
+            "started_at": started_wall,
+        }
+        with self._lock:
+            self._human_yield = dict(yield_meta)
+            self._human_yield_resolution = {}
+            self._human_yield_ev.clear()
+
+        try:
+            broadcast_fn("browser_human_yield", dict(yield_meta))
+        except Exception:
+            pass
+
+        initial_url = cur_url
+        initial_was_auth = self._looks_like_auth_url(initial_url)
+        deadline = time.monotonic() + wait_s
+
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            signaled = self._human_yield_ev.wait(timeout=min(step_s, rem))
+            if signaled:
+                with self._lock:
+                    res_meta = dict(self._human_yield_resolution)
+                if res_meta.get("action") == "cancel":
+                    return {
+                        "ok": False,
+                        "status": "human_cancelled",
+                        "channel": ch,
+                        "gate": norm_gate,
+                        "yield_id": yid,
+                        "url": cur_url,
+                        "error": "User stopped browser handoff in SpareMonitor.",
+                    }
+                snap = self.execute_command(
+                    ch,
+                    "snapshot",
+                    {"limit": 90, "_skip_human_hold": True},
+                    broadcast_fn,
+                    timeout=min(2.5, max(0.3, deadline - time.monotonic() + 1.0)),
+                )
+                return {
+                    **snap,
+                    "ok": True,
+                    "status": "human_completed",
+                    "human_cleared": True,
+                    "resolution": str(res_meta.get("resolution") or "user_confirmed"),
+                    "previous_gate": norm_gate,
+                    "yield_id": yid,
+                }
+
+            # Read-only poll of live tab state (zero scripted clicks; strictly observes human completion)
+            rem_after = deadline - time.monotonic()
+            if rem_after <= 0.05:
+                break
+            snap = self.execute_command(
+                ch,
+                "snapshot",
+                {"limit": 75, "_skip_human_hold": True},
+                broadcast_fn,
+                timeout=min(1.8, max(0.15, rem_after)),
+            )
+            if not snap.get("live_client"):
+                continue
+            live_url = str(snap.get("url") or "").strip()
+            if live_url:
+                cur_url = live_url
+                with self._lock:
+                    if self._human_yield and self._human_yield.get("yield_id") == yid:
+                        self._human_yield["url"] = cur_url
+                        self._human_yield["domain"] = domain_label_for_url(cur_url)
+                        self._human_yield["title"] = str(snap.get("title") or "")
+
+            live_gate = str(snap.get("gate") or "").strip()
+            if norm_gate == "captcha_or_challenge":
+                if not live_gate and cur_url and cur_url != "about:blank":
+                    time.sleep(min(0.22, max(0.0, deadline - time.monotonic())))
+                    snap2 = self.execute_command(
+                        ch,
+                        "snapshot",
+                        {"limit": 90, "_skip_human_hold": True},
+                        broadcast_fn,
+                        timeout=min(2.0, max(0.2, deadline - time.monotonic() + 0.6)),
+                    )
+                    if not str(snap2.get("gate") or "").strip():
+                        self.resolve_human_yield(yid, action="complete", resolution="gate_cleared", broadcast_fn=broadcast_fn)
+                        return {
+                            **snap2,
+                            "ok": True,
+                            "status": "human_completed",
+                            "human_cleared": True,
+                            "resolution": "gate_cleared",
+                            "previous_gate": norm_gate,
+                            "yield_id": yid,
+                        }
+            elif norm_gate == "login_or_2fa" and initial_was_auth:
+                has_sensitive = any(
+                    isinstance(el, dict) and bool(el.get("sensitive_payment"))
+                    for el in (snap.get("elements") or [])
+                )
+                if (
+                    cur_url
+                    and cur_url != initial_url
+                    and not self._looks_like_auth_url(cur_url)
+                    and not live_gate
+                    and not has_sensitive
+                ):
+                    self.resolve_human_yield(yid, action="complete", resolution="auth_navigated", broadcast_fn=broadcast_fn)
+                    return {
+                        **snap,
+                        "ok": True,
+                        "status": "human_completed",
+                        "human_cleared": True,
+                        "resolution": "auth_navigated",
+                        "previous_gate": norm_gate,
+                        "yield_id": yid,
+                    }
+
+        # Timed out waiting for human
+        with self._lock:
+            if self._human_yield and self._human_yield.get("yield_id") == yid:
+                self._human_yield = None
+        try:
+            broadcast_fn(
+                "browser_human_yield",
+                {"active": False, "yield_id": yid, "action": "timeout", "resolution": "timeout"},
+            )
+        except Exception:
+            pass
+        return {
+            "ok": False,
+            "status": "yield_to_human",
+            "timed_out": True,
+            "channel": ch,
+            "gate": norm_gate,
+            "yield_id": yid,
+            "url": cur_url,
+            "error": (
+                f"Timed out after {int(round(wait_s))}s waiting for human completion in SpareMonitor ({norm_gate}). "
+                "Call `sparemonitor_browser_await_human` to keep waiting once the user is ready."
+            ),
+        }
+
+    def _resolve_cached_cursor_target(self, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        if action not in ("click", "dblclick", "hover", "fill", "select", "upload", "scroll", "press"):
+            return None
+        with self._lock:
+            elems = list(self._state.get("elements") or [])
+            cur_url = str(self._state.get("url") or "")
+        is_local = is_local_dev_url(cur_url)
+        ref = str(body.get("ref") or "").strip()
+        if ref and not ref.startswith("@"):
+            ref = "@" + ref
+        text_q = str(body.get("text") or "").strip().lower()
+        sel_q = str(body.get("selector") or "").strip()
+        hit: dict[str, Any] | None = None
+        if ref:
+            hit = next((e for e in elems if isinstance(e, dict) and str(e.get("ref") or "") == ref), None)
+        if hit is None and text_q:
+            hit = next((e for e in elems if isinstance(e, dict) and text_q in str(e.get("label") or "").lower()), None)
+        rect = hit.get("rect") if isinstance(hit, dict) and isinstance(hit.get("rect"), list) and len(hit["rect"]) == 4 else None
+        point = None
+        if rect:
+            point = [int(round(rect[0] + rect[2] * 0.5)), int(round(rect[1] + rect[3] * 0.5))]
+        raw_lbl = (
+            (str(hit.get("label") or hit.get("placeholder") or hit.get("name") or "").strip() if isinstance(hit, dict) else "")
+            or str(body.get("text") or ref or sel_q or "").strip()
+        )
+        short_tgt = raw_lbl[:24] + ("…" if len(raw_lbl) > 24 else "")
+        if action == "click":
+            badge = f"Click · {short_tgt}" if short_tgt else "Click"
+        elif action == "dblclick":
+            badge = f"Double-Click · {short_tgt}" if short_tgt else "Double-Click"
+        elif action == "hover":
+            badge = f"Hover · {short_tgt}" if short_tgt else "Hover"
+        elif action == "fill":
+            hit_meta = f"{raw_lbl} {sel_q} {(hit.get('name') or '') if isinstance(hit, dict) else ''}"
+            hit_type = str((hit.get("type") or "") if isinstance(hit, dict) else "").lower()
+            is_secret = bool(
+                (isinstance(hit, dict) and (hit_type == "password" or hit.get("sensitive_payment")))
+                or PAYMENT_FIELD_PATTERNS.search(hit_meta)
+                or re.search(r"\b(secret|token|passwd|pwd)\b", hit_meta, re.IGNORECASE)
+            )
+            is_search = hit_type == "search" or "search" in hit_meta.lower()
+            if is_secret:
+                badge = 'Type · "••••••"'
+            elif is_local or is_search:
+                val_s = str(body.get("value") or "").strip()
+                if len(val_s) > 18:
+                    val_s = val_s[:18] + "…"
+                badge = f'Type · "{val_s}"' if val_s else (f"Type · {short_tgt}" if short_tgt else "Type")
+            else:
+                # External non-search form field: show field label on Screen 2 so screen-shares never flash typed PII
+                badge = f"Type · {short_tgt}" if short_tgt else "Type"
+        elif action == "select":
+            badge = f"Select · {str(body.get('value') or short_tgt)[:20]}"
+        elif action == "upload":
+            fn = os.path.basename(str(body.get("path") or (body.get("paths") or [""])[0] or ""))
+            badge = f"Upload · {fn[:22]}" if fn else "Upload file"
+        elif action == "press":
+            badge = f"Key · {str(body.get('key') or 'Enter')[:14]}"
+        else:
+            badge = f"Scroll · {str(body.get('to') or short_tgt or 'page')[:16]}"
+        return {
+            "action": action,
+            "label": badge,
+            "target_label": raw_lbl,
+            "rect": rect,
+            "point": point,
+        }
+
+    def execute_batch(
+        self,
+        channel: str,
+        steps: list[dict[str, Any]],
+        broadcast_fn: Callable[[str, Any], None],
+        *,
+        step_delay_ms: int = 90,
+        human_timeout: float = 90.0,
+    ) -> dict[str, Any]:
+        ch = "dev" if str(channel or "web").strip().lower() == "dev" else "web"
+        if not isinstance(steps, list) or not steps:
+            return {"ok": False, "error": "Non-empty `steps` list is required for batch execution."}
+        if len(steps) > 25:
+            return {"ok": False, "error": "Batch supports at most 25 steps per call."}
+        delay_s = max(0.0, min(0.6, float(step_delay_ms) / 1000.0))
+        total = len(steps)
+        completed: list[dict[str, Any]] = []
+
+        with self._lock:
+            prev_url = str(self._state.get("url") or "")
+            prev_layer_sig = str(self._state.get("layer_sig") or "")
+        pinned_tab_id = str(steps[0].get("tab_id") or "") if isinstance(steps[0], dict) else ""
+
+        for idx, raw_step in enumerate(steps):
+            if not isinstance(raw_step, dict):
+                return {"ok": False, "error": f"Step {idx + 1} must be an object.", "completed_steps": completed}
+            s_act = str(raw_step.get("action") or "").strip().lower()
+            if not s_act:
+                return {"ok": False, "error": f"Step {idx + 1} is missing `action`.", "completed_steps": completed}
+            if s_act in ("wait", "sleep"):
+                ms = max(10, min(3000, int(raw_step.get("ms") or raw_step.get("duration_ms") or 150)))
+                time.sleep(ms / 1000.0)
+                completed.append({"step": idx + 1, "action": "wait", "ok": True, "ms": ms})
+                continue
+
+            s_body = {k: v for k, v in raw_step.items() if k != "action"}
+            if pinned_tab_id and "tab_id" not in s_body:
+                s_body["tab_id"] = pinned_tab_id
+            # Refresh element rects automatically after `scroll` steps so subsequent cursor moves glide to post-scroll coords
+            s_body["_no_auto_snapshot"] = (s_act != "scroll")
+            s_body["_cursor_step"] = idx + 1
+            s_body["_cursor_total"] = total
+            s_body["human_timeout"] = human_timeout
+
+            res = self.execute_command(ch, s_act, s_body, broadcast_fn)
+            step_rec = {
+                "step": idx + 1,
+                "action": s_act,
+                "ok": bool(res.get("ok")),
+                "target": str(res.get("target") or s_body.get("ref") or s_body.get("selector") or s_body.get("text") or ""),
+                "url": str(res.get("url") or prev_url),
+            }
+            if not res.get("ok"):
+                snap = self.execute_command(
+                    ch, "snapshot", {"limit": 90, "_skip_human_hold": True, "_no_auto_snapshot": True}, broadcast_fn, timeout=2.2
+                )
+                return {
+                    **(snap if snap.get("ok") else {}),
+                    "ok": False,
+                    "action": "batch",
+                    "failed_step": idx + 1,
+                    "steps_total": total,
+                    "steps_completed": len(completed),
+                    "completed_steps": completed + [step_rec],
+                    "status": res.get("status", "step_failed"),
+                    "error": res.get("error") or f"Step {idx + 1} ({s_act}) failed.",
+                }
+
+            completed.append(step_rec)
+            if res.get("human_cleared"):
+                return {
+                    **res,
+                    "ok": True,
+                    "action": "batch",
+                    "stopped_after_human_handoff": True,
+                    "steps_total": total,
+                    "steps_completed": len(completed),
+                    "completed_steps": completed,
+                }
+
+            cur_u = str(res.get("url") or prev_url)
+            cur_layer_sig = str(res.get("layer_sig") or prev_layer_sig)
+            url_changed = bool(prev_url and cur_u and cur_u.split("#", 1)[0] != prev_url.split("#", 1)[0])
+            layer_changed = bool(
+                prev_layer_sig
+                and cur_layer_sig
+                and cur_layer_sig != prev_layer_sig
+                and s_act in ("click", "dblclick", "press", "select")
+            )
+            nav_likely = s_act in ("open", "navigate", "new_tab") or url_changed or layer_changed
+            prev_url = cur_u
+            if cur_layer_sig:
+                prev_layer_sig = cur_layer_sig
+
+            # If a step navigated or opened/closed a modal dialog and remaining steps rely on old @eN refs, stop cleanly with fresh snapshot
+            if nav_likely and idx < total - 1:
+                next_uses_ref = any(
+                    isinstance(rem, dict) and bool(str(rem.get("ref") or "").strip())
+                    for rem in steps[idx + 1 :]
+                )
+                time.sleep(0.06)
+                fresh = self.execute_command(
+                    ch, "snapshot", {"limit": 90, "_skip_human_hold": True, "_no_auto_snapshot": True}, broadcast_fn, timeout=2.5
+                )
+                if next_uses_ref:
+                    stop_reason = "layer_changed_refresh_refs" if (layer_changed and not url_changed) else "page_navigated_refresh_refs"
+                    return {
+                        **fresh,
+                        "ok": True,
+                        "action": "batch",
+                        "navigated_early": True,
+                        "stopped_reason": stop_reason,
+                        "steps_total": total,
+                        "steps_completed": len(completed),
+                        "completed_steps": completed,
+                        "note": f"Stopped after step {idx + 1} ({stop_reason}); use fresh @e1 refs below for remaining steps.",
+                    }
+
+            if idx < total - 1 and delay_s > 0:
+                time.sleep(delay_s)
+
+        time.sleep(0.035)
+        final_snap = self.execute_command(
+            ch, "snapshot", {"limit": 90, "_skip_human_hold": True, "_no_auto_snapshot": True}, broadcast_fn, timeout=2.5
+        )
+        return {
+            **(final_snap if final_snap.get("ok") else {}),
+            "ok": True,
+            "action": "batch",
+            "steps_total": total,
+            "steps_completed": len(completed),
+            "completed_steps": completed,
+        }
 
     def execute_command(
         self,
@@ -913,10 +1800,187 @@ class BrowserBridge:
     ) -> dict[str, Any]:
         ch = str(channel or "web").strip().lower()
         act = str(action or "snapshot").strip().lower()
+        if act == "status":
+            return self.get_status(ch)
+        body_peek = payload if isinstance(payload, dict) else {}
+        skip_hold_peek = bool(body_peek.get("_skip_human_hold", False))
+        me = threading.get_ident()
+        with self._lock:
+            active_hy = dict(self._human_yield) if isinstance(self._human_yield, dict) else None
+            owner = self._act_owner_tid
+        if active_hy and owner is not None and owner != me and not skip_hold_peek:
+            return {
+                "ok": False,
+                "status": "busy_awaiting_human",
+                "channel": "dev" if ch == "dev" else "web",
+                "yield_id": active_hy.get("yield_id", ""),
+                "gate": active_hy.get("gate", "custom"),
+                "url": active_hy.get("url", ""),
+                "error": "Another agent turn is currently waiting on human browser confirmation in SpareMonitor.",
+            }
+        acquired = self._act_lock.acquire(timeout=8.0)
+        if not acquired:
+            return {
+                "ok": False,
+                "status": "browser_busy",
+                "channel": "dev" if ch == "dev" else "web",
+                "error": "SpareMonitor Browser is busy executing another agent batch; retry in a moment.",
+            }
+        prev_owner = self._act_owner_tid
+        self._act_owner_tid = me
+        try:
+            return self._execute_command_locked(ch, act, payload, broadcast_fn, timeout=timeout)
+        finally:
+            self._act_owner_tid = prev_owner
+            self._act_lock.release()
+
+    def _check_destructive_external_gate(
+        self,
+        ch: str,
+        act: str,
+        body: dict[str, Any],
+        cursor_hint: dict[str, Any] | None,
+        broadcast_fn: Callable[[str, Any], None],
+        *,
+        skip_hold: bool,
+        explicit_await: Any,
+        human_timeout: float,
+        poll_iv: float,
+        timeout: float | None,
+    ) -> dict[str, Any] | None:
+        if act not in ("click", "dblclick") and not (act == "fill" and bool(body.get("submit"))):
+            return None
+        if bool(body.get("user_initiated")):
+            return None
+        with self._lock:
+            enabled = self._confirm_destructive
+            cur_url = str(self._state.get("url") or "")
+        if not enabled or is_local_dev_url(cur_url):
+            return None
+        target_lbl = " ".join(
+            part
+            for part in (
+                str((cursor_hint or {}).get("target_label") or "").strip(),
+                str(body.get("text") or "").strip(),
+                str(body.get("selector") or "").strip(),
+            )
+            if part
+        ).strip()
+        if not target_lbl or not DESTRUCTIVE_EXTERNAL_ACTION_PATTERNS.search(target_lbl):
+            return None
+        dom = domain_label_for_url(cur_url) if cur_url else "external site"
+        approval_key = f"{dom}|{act}|{target_lbl.lower()[:64]}"
+        now_ts = time.time()
+        with self._lock:
+            exp = self._approved_destructive.get(approval_key, 0.0)
+            if exp > now_ts:
+                self._approved_destructive.pop(approval_key, None)
+                return None
+
+        short_lbl = target_lbl[:42] + ("…" if len(target_lbl) > 42 else "")
+        prompt_reason = f"Approve '{short_lbl}' on {dom}?"
+        can_hold = (
+            not skip_hold
+            and (
+                explicit_await is True
+                or (
+                    explicit_await is not False
+                    and (now_ts - self._last_live_client_at) < 120.0
+                    and (timeout is None or float(timeout) >= 10.0)
+                )
+            )
+        )
+        if not can_hold:
+            return {
+                "ok": False,
+                "status": "yield_to_human",
+                "gate": "confirm_destructive",
+                "channel": "dev" if ch == "dev" else "web",
+                "url": cur_url,
+                "target": short_lbl,
+                "error": f"Human confirmation required before executing '{short_lbl}' on {dom}.",
+            }
+        hr = self.await_human_handoff(
+            ch,
+            broadcast_fn,
+            gate="confirm_destructive",
+            reason=prompt_reason,
+            url=cur_url,
+            tab_id=str(body.get("tab_id") or ""),
+            timeout=human_timeout,
+            poll_interval=poll_iv,
+        )
+        if not hr.get("ok"):
+            return hr
+        with self._lock:
+            self._approved_destructive[approval_key] = time.time() + 20.0
+        return None
+
+    def _execute_command_locked(
+        self,
+        ch: str,
+        act: str,
+        payload: dict[str, Any] | None,
+        broadcast_fn: Callable[[str, Any], None],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         body = dict(payload or {})
+        skip_hold = bool(body.pop("_skip_human_hold", False))
+        no_auto_snap = bool(body.get("_no_auto_snapshot", False))
+        cursor_step = int(body.pop("_cursor_step", 0) or 0)
+        cursor_total = int(body.pop("_cursor_total", 0) or 0)
+        explicit_await = body.get("await_human")
+        human_timeout = float(body.get("human_timeout") or (timeout if (act == "await_human" and timeout is not None) else 90.0))
+        poll_iv = float(body.pop("_poll_interval", 1.1) or 1.1)
+
+        if act == "batch":
+            p_tid = str(body.get("tab_id") or "").strip()
+            raw_steps = body.get("steps") if isinstance(body.get("steps"), list) else []
+            if p_tid and raw_steps and isinstance(raw_steps[0], dict) and "tab_id" not in raw_steps[0]:
+                raw_steps = [{**raw_steps[0], "tab_id": p_tid}, *raw_steps[1:]]
+            return self.execute_batch(
+                ch,
+                raw_steps,
+                broadcast_fn,
+                step_delay_ms=int(body.get("step_delay_ms") if body.get("step_delay_ms") is not None else 90),
+                human_timeout=human_timeout,
+            )
+
+        if act == "await_human":
+            return self.await_human_handoff(
+                ch,
+                broadcast_fn,
+                gate=str(body.get("gate") or "custom"),
+                reason=str(body.get("reason") or ""),
+                url=str(body.get("url") or ""),
+                tab_id=str(body.get("tab_id") or ""),
+                timeout=human_timeout,
+                poll_interval=poll_iv,
+            )
 
         allowed, denial = self.check_permission(ch, act, body)
         if not allowed and denial is not None:
+            if (
+                not skip_hold
+                and denial.get("status") == "yield_to_human"
+                and (
+                    explicit_await is True
+                    or (
+                        explicit_await is not False
+                        and (time.time() - self._last_live_client_at) < 120.0
+                        and (timeout is None or float(timeout) >= 10.0)
+                    )
+                )
+            ):
+                return self.await_human_handoff(
+                    ch,
+                    broadcast_fn,
+                    gate=str(denial.get("gate") or "custom"),
+                    reason=str(body.get("reason") or ""),
+                    timeout=human_timeout,
+                    poll_interval=poll_iv,
+                )
             return denial
 
         with self._lock:
@@ -954,6 +2018,38 @@ class BrowserBridge:
             wait_timeout = 4.5 if act in ("open", "navigate", "new_tab", "screenshot") else 3.5
         else:
             wait_timeout = float(timeout)
+        cursor_hint = self._resolve_cached_cursor_target(act, body)
+        destructive_denial = self._check_destructive_external_gate(
+            ch,
+            act,
+            body,
+            cursor_hint,
+            broadcast_fn,
+            skip_hold=skip_hold,
+            explicit_await=explicit_await,
+            human_timeout=human_timeout,
+            poll_iv=poll_iv,
+            timeout=timeout,
+        )
+        if destructive_denial is not None:
+            return destructive_denial
+        if cursor_hint and (cursor_hint.get("point") or act in ("scroll", "press")):
+            try:
+                broadcast_fn(
+                    "browser_cursor",
+                    {
+                        "active": True,
+                        "phase": "move",
+                        **cursor_hint,
+                        "step": cursor_step,
+                        "total": cursor_total,
+                        "step_index": cursor_step,
+                        "step_total": cursor_total,
+                    },
+                )
+            except Exception:
+                pass
+
         try:
             broadcast_fn("browser_cmd", cmd_msg)
             finished = ev.wait(timeout=max(0.15, wait_timeout))
@@ -965,6 +2061,30 @@ class BrowserBridge:
             result_box.setdefault("ok", True)
             result_box["channel"] = ch
             result_box["live_client"] = True
+            if result_box.get("ok") and cursor_hint:
+                final_rect = result_box.get("rect") if isinstance(result_box.get("rect"), list) else cursor_hint.get("rect")
+                final_pt = result_box.get("point") if isinstance(result_box.get("point"), list) else cursor_hint.get("point")
+                if not final_pt and isinstance(final_rect, list) and len(final_rect) == 4:
+                    final_pt = [int(round(final_rect[0] + final_rect[2] * 0.5)), int(round(final_rect[1] + final_rect[3] * 0.5))]
+                if final_pt or act in ("scroll", "press"):
+                    try:
+                        broadcast_fn(
+                            "browser_cursor",
+                            {
+                                "active": True,
+                                "phase": "impact",
+                                "action": act,
+                                "label": cursor_hint["label"],
+                                "rect": final_rect,
+                                "point": final_pt,
+                                "step": cursor_step,
+                                "total": cursor_total,
+                                "step_index": cursor_step,
+                                "step_total": cursor_total,
+                            },
+                        )
+                    except Exception:
+                        pass
             if act in ("open", "new_tab"):
                 new_tabs = result_box.get("tabs") or []
                 with self._lock:
@@ -978,6 +2098,69 @@ class BrowserBridge:
                 if closed_tid:
                     with self._lock:
                         self._agent_opened_tab_ids.discard(closed_tid)
+
+            # Seamless Human Handoff: if a live action hit Cloudflare Turnstile / CAPTCHA / password / 2FA / payment,
+            # auto-pop the Browser Pane with the Frosted Yellow handoff bar and resume as soon as the user finishes!
+            if not skip_hold and explicit_await is not False:
+                res_status = str(result_box.get("status") or "")
+                res_gate = str(result_box.get("gate") or "")
+                should_auto_hold = (
+                    res_status == "yield_to_human"
+                    or (act in ("open", "navigate", "new_tab") and res_gate == "captcha_or_challenge")
+                    or (explicit_await is True and bool(res_gate))
+                )
+                if should_auto_hold and (timeout is None or float(timeout) >= 10.0 or explicit_await is True):
+                    return self.await_human_handoff(
+                        ch,
+                        broadcast_fn,
+                        gate=res_gate or "captcha_or_challenge",
+                        reason=str(body.get("reason") or ""),
+                        url=str(result_box.get("url") or body.get("url") or ""),
+                        tab_id=str(result_box.get("active_tab_id") or body.get("tab_id") or ""),
+                        timeout=human_timeout,
+                        poll_interval=poll_iv,
+                    )
+            # Auto-attach fresh @e1 snapshot after single-step navigations or clicks so agents skip extra snapshot turns!
+            if (
+                not no_auto_snap
+                and result_box.get("ok")
+                and "elements" not in result_box
+                and (
+                    act in ("open", "navigate", "new_tab", "click", "dblclick", "hover", "press", "select")
+                    or (act == "fill" and bool(body.get("submit")))
+                )
+            ):
+                time.sleep(0.035)
+                auto_snap = self.execute_command(
+                    ch,
+                    "snapshot",
+                    {"limit": 85, "_skip_human_hold": True, "_no_auto_snapshot": True},
+                    broadcast_fn,
+                    timeout=2.0,
+                )
+                if auto_snap.get("ok") and auto_snap.get("live_client"):
+                    for k in ("url", "title", "gate", "headings", "elements", "console_errors", "network_failures"):
+                        if k in auto_snap and auto_snap[k] is not None:
+                            result_box[k] = auto_snap[k]
+                    if act in ("open", "navigate", "new_tab") and not skip_hold and explicit_await is not False:
+                        if str(result_box.get("gate") or "") == "captcha_or_challenge" and (timeout is None or float(timeout) >= 10.0):
+                            return self.await_human_handoff(
+                                ch,
+                                broadcast_fn,
+                                gate="captcha_or_challenge",
+                                reason=str(body.get("reason") or ""),
+                                url=str(result_box.get("url") or body.get("url") or ""),
+                                tab_id=str(result_box.get("active_tab_id") or body.get("tab_id") or ""),
+                                timeout=human_timeout,
+                                poll_interval=poll_iv,
+                            )
+
+            if not skip_hold and act in ("snapshot", "read") and str(result_box.get("gate") or "") == "captcha_or_challenge":
+                result_box["human_action_required"] = True
+                result_box["hint"] = (
+                    "Human verification challenge is visible on this tab. "
+                    "Call `sparemonitor_browser_await_human` (with gate='captcha_or_challenge') to spotlight the tab for the user and auto-resume once cleared."
+                )
             return result_box
 
         # Graceful fallback when no live SpareMonitor window responded within timeout

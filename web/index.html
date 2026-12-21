@@ -14,7 +14,7 @@
 html[data-theme="dark"],html[data-theme="dark"] body{background:#191919;color:#ebebeb;}
 html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:#0a0b10;}
 </style>
-<link rel="stylesheet" href="/styles.css?v=60" />
+<link rel="stylesheet" href="/styles.css?v=63" />
 </head>
 <body>
 
@@ -1492,6 +1492,26 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
       </button>
     </div>
   </form>
+  <div class="web-human-yield-bar" id="web-human-yield-bar" role="region" aria-live="polite" aria-label="Agent waiting on your browser action" hidden>
+    <div class="web-hy-copy">
+      <span class="web-hy-dot" aria-hidden="true"></span>
+      <div class="web-hy-text">
+        <div class="web-hy-title-row">
+          <strong class="web-hy-title" id="web-hy-title">Your tap needed</strong>
+          <span class="web-hy-timer" id="web-hy-timer">90s</span>
+        </div>
+        <span class="web-hy-sub" id="web-hy-sub">Complete the check below — agent resumes automatically once cleared.</span>
+      </div>
+    </div>
+    <div class="web-hy-actions">
+      <button type="button" class="mini-btn web-hy-ext-btn" id="btn-web-hy-ext" title="Open this page in your main desktop browser sized to this pane, then sync cookies back">
+        <span id="web-hy-ext-label">Pass in Browser ↗</span>
+      </button>
+      <button type="button" class="mini-btn web-hy-sync-btn" id="btn-web-hy-sync" style="display:none;" title="Import fresh cookies from your desktop browser into SpareMonitor and resume agent">Sync &amp; Resume</button>
+      <button type="button" class="mini-btn web-hy-resume-btn" id="btn-web-hy-resume" title="Tell the waiting agent you finished so it continues immediately">Resume Agent</button>
+      <button type="button" class="mini-btn web-hy-cancel-btn" id="btn-web-hy-cancel" title="Cancel waiting and return control to chat">Stop</button>
+    </div>
+  </div>
   <div class="web-device-stage" id="web-device-stage">
     <div class="web-chrome-sheet" id="web-plugins-sheet" role="dialog" aria-modal="true" aria-label="AdBlock and Browser Plugins" aria-hidden="true">
       <div class="web-chrome-card">
@@ -1531,6 +1551,13 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
               <small>Allow agent clicks &amp; fills on external sites. Localhost is always R/W automatically.</small>
             </span>
             <input type="checkbox" id="chk-web-copilot" checked />
+          </label>
+          <label class="web-plugin-row">
+            <span class="web-plugin-copy">
+              <strong>Confirm Purchases &amp; Account Deletions</strong>
+              <small>Pause for 1-tap approval before Buy, Pay, Submit Application, or Delete Account on external sites.</small>
+            </span>
+            <input type="checkbox" id="chk-web-confirm-destructive" checked />
           </label>
         </div>
 
@@ -1599,6 +1626,13 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
         </div>
         <div class="web-native-viewport" id="web-native-viewport">
           <iframe id="web-fallback-iframe" class="web-fallback-iframe" title="Browser Viewport" sandbox="allow-scripts allow-forms allow-popups" allow="camera; microphone; autoplay; clipboard-read; clipboard-write" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <div class="web-copilot-cursor" id="web-copilot-cursor" aria-hidden="true">
+            <span class="web-cc-arrow" aria-hidden="true">
+              <svg viewBox="0 0 18 18" width="14" height="14" fill="none"><path d="M3.1 2.2L15.1 7.9L9.7 9.8L7.8 15.2L3.1 2.2Z" fill="#38bdf8" stroke="#0b1118" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="web-cc-label" id="web-copilot-cursor-label">Co-Pilot</span>
+            <span class="web-cc-step" id="web-copilot-cursor-step" hidden></span>
+          </div>
           <div class="web-fallback-banner" id="web-fallback-banner" style="display:none;">
             <span>Running in web-frame fallback — reopen <strong>SpareMonitor</strong> once to activate native Safari/WebKit logins for GitHub, X &amp; Google (or click <strong id="web-fallback-browser-name">Browser ↗</strong>).</span>
           </div>
@@ -2089,6 +2123,6 @@ html[data-theme="light"],html[data-theme="light"] body{background:#fafaf7;color:
   </form>
 </div>
 
-<script src="/app.js?v=52"></script>
+<script src="/app.js?v=55"></script>
 </body>
 </html>

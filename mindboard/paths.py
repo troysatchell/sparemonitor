@@ -175,6 +175,14 @@ def resolve_active_server_port(default: int = 8844) -> int:
             return p
     info = read_server_info()
     try:
+        pid = int(info.get("pid") or 0)
+        if pid > 0:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return default
+            except PermissionError:
+                pass
         p = int(info.get("port") or 0)
         if 1024 <= p <= 65535:
             return p

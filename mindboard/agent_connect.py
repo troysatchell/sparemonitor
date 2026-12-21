@@ -40,12 +40,12 @@ BROWSER_FIRST_RULE = f"""{RULE_START}
 
 SpareMonitor is installed on this machine with a built-in native Real Browser on `http://127.0.0.1:8844` (**Agent Co-Pilot is ON by default**).
 - **ALWAYS use SpareMonitor's browser** whenever the user asks you to do something in their browser, OR whenever you build, launch, or update a website, landing page (`site/index.html`), HTML file, or `localhost` dev server:
-  - Prefer the `sparemonitor_browser_*` MCP tools (`sparemonitor_browser_open`, `sparemonitor_browser_read`, `sparemonitor_browser_snapshot`, `sparemonitor_browser_click`, `sparemonitor_browser_fill`, `sparemonitor_browser_errors`, `sparemonitor_browser_screenshot`, `sparemonitor_browser_tabs`), OR
-  - Use the global CLI: `sparemonitor browser open "<url-or-local.html>"`, `sparemonitor browser read`, `sparemonitor browser snapshot`, `sparemonitor browser click @e1`, `sparemonitor browser fill @e2 "text" --submit`, `sparemonitor browser errors`, `sparemonitor browser tabs`, `sparemonitor browser screenshot`.
+  - Prefer the `sparemonitor_browser_*` MCP tools (`sparemonitor_browser_open`, `sparemonitor_browser_batch`, `sparemonitor_browser_read`, `sparemonitor_browser_snapshot`, `sparemonitor_browser_click`, `sparemonitor_browser_fill`, `sparemonitor_browser_errors`, `sparemonitor_browser_screenshot`, `sparemonitor_browser_tabs`) — `open` and `click` auto-return fresh `@e1` elements, and `sparemonitor_browser_batch` executes multi-field fills + clicks in one fast visible Co-Pilot cursor pass (`<0.5s`), OR
+  - Use the global CLI: `sparemonitor browser open "<url-or-local.html>"`, `sparemonitor browser batch '[{{"action":"fill","ref":"@e1","value":"hi"}},{{"action":"click","ref":"@e2"}}]'`, `sparemonitor browser read`, `sparemonitor browser snapshot`, `sparemonitor browser click @e1`, `sparemonitor browser fill @e2 "text" --submit`, `sparemonitor browser errors`, `sparemonitor browser tabs`, `sparemonitor browser screenshot`.
 - **Auto-pop site launches & HTML builds:** Whenever you create, launch, or rebuild a website, HTML page (e.g. `site/index.html`), or dev server (`localhost:<port>`), immediately open it in SpareMonitor (`sparemonitor browser open "site/index.html"` or `sparemonitor_browser_open`) so it pops up live on the user's screen — and use `sparemonitor_browser_screenshot` / `snapshot` instead of ad-hoc headless WebKit/Playwright scripts.
 - **NEVER open another browser** (`open http://...`, `open site/index.html`, Chrome, Safari, Arc, Playwright, Puppeteer, or a separate headless/webview browser) while SpareMonitor is running on `:8844`.
 - `sparemonitor browser open "<url>"` automatically preserves the user's open tabs (opens a new tab or reuses a matching tab) and never kills background tabs like Spotify.
-- **Co-Pilot is ON by default** across both localhost and external websites (clicks, fills, navigation, reading, and screenshots all work out of the box; always yield to the user on CAPTCHA or payment card inputs).
+- **Co-Pilot is ON by default** across both localhost and external websites (clicks, fills, navigation, reading, and screenshots all work out of the box; never click/bypass CAPTCHAs, Cloudflare Turnstile, 2FA, or payment card inputs yourself — SpareMonitor pops a Frosted Yellow handoff bar for the user and auto-resumes, or call `sparemonitor_browser_await_human` to bring any login/2FA/verification step straight to them).
 - **Native macOS Finder 1:1 Parity (Mandatory):** Always treat the user's real workspace folders in native Finder as the single source of truth. Write generated brand assets, images, HTML pages, and durable reports (`docs/superpowers/reports/`) directly into the real project folder on disk — never strand user-facing deliverables solely inside hidden `~/.gemini/antigravity/brain` or temp scratch folders — and call `sparemonitor_finder_reveal` whenever the user asks to open or reveal a file/folder in Finder.
 {RULE_END}"""
 
@@ -65,13 +65,15 @@ sparemonitor browser status
 
 ## Preferred Tools (MCP)
 If the `sparemonitor` MCP server is connected, call these tools directly:
-- `sparemonitor_browser_open(url=...)` — open any URL, `:port`, or local HTML file (`site/index.html`) in SpareMonitor (preserves user's active tab)
+- `sparemonitor_browser_open(url=...)` — open any URL, `:port`, or local HTML file (`site/index.html`) in SpareMonitor (preserves user's active tab and auto-returns `@e1` elements)
+- `sparemonitor_browser_batch(steps=[...])` — execute 2–25 `fill` / `click` / `select` / `press` / `scroll` steps in one fast visible Co-Pilot cursor sweep (`<0.5s` instead of multi-turn delays)
 - `sparemonitor_browser_tabs(action="list"|"switch"|"close", tab_id=...)`
 - `sparemonitor_browser_read()` — zero-paste Markdown + highlighted selection of the active tab
 - `sparemonitor_browser_snapshot()` — sub-15ms `@e1/@e2` refs + headings + console/network errors
-- `sparemonitor_browser_click(ref="@e1")` / `sparemonitor_browser_fill(ref="@e2", value="...", submit=True)`
+- `sparemonitor_browser_click(ref="@e1")` / `sparemonitor_browser_fill(ref="@e2", value="...", submit=True)` (auto-returns updated `@e1` elements on click / submit)
 - `sparemonitor_browser_errors()` — live `console.error` + HTTP 4xx/5xx failures
 - `sparemonitor_browser_screenshot()` — capture PNG of active tab
+- `sparemonitor_browser_await_human(reason=..., gate=...)` — pop Browser to the user with a Frosted Yellow handoff bar for Cloudflare/CAPTCHA/login/2FA/payment and auto-resume with a fresh snapshot once completed
 
 ## Global CLI Equivalent
 ```bash

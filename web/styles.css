@@ -11247,6 +11247,7 @@ html.macos-native:not(.macos-fullscreen) .web-browser-popout.fullscreen {
   display: none !important;
 }
 .web-browser-popout.minimized .web-nav-bar,
+.web-browser-popout.minimized .web-human-yield-bar,
 .web-browser-popout.minimized .web-device-stage,
 .web-browser-popout.minimized .web-native-viewport,
 .web-browser-popout.minimized .web-live-local-wrap,
@@ -12013,6 +12014,154 @@ html[data-reduce-motion="on"] .web-downloads-btn.is-indeterminate .web-dl-ring {
 .web-nav-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* Frosted Yellow ("ONLY YOU") Human Handoff Bar — surfaces Cloudflare / 2FA / Login / Payment gates directly to user */
+.web-human-yield-bar {
+  position: relative;
+  z-index: 39;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(10px * var(--bs, 1));
+  padding: calc(8px * var(--bs, 1)) calc(12px * var(--bs, 1));
+  background: var(--c-now-bg);
+  border-bottom: 1.5px solid var(--c-now-ring);
+  color: var(--c-now-ink, #140d00);
+  flex-shrink: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.web-human-yield-bar[hidden] {
+  display: none !important;
+}
+[data-theme="dark"] .web-human-yield-bar {
+  color: #f7ead0;
+}
+.web-hy-copy {
+  display: flex;
+  align-items: center;
+  gap: calc(9px * var(--bs, 1));
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.web-hy-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--c-now-solid, #d97706);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.24);
+  flex-shrink: 0;
+  animation: webHyPulse 1.8s ease-in-out infinite;
+}
+[data-theme="dark"] .web-hy-dot {
+  background: #f5b942;
+  box-shadow: 0 0 0 3px rgba(245, 185, 66, 0.25);
+}
+@keyframes webHyPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.18); opacity: 0.72; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-hy-dot { animation: none; }
+}
+html[data-reduce-motion="on"] .web-hy-dot {
+  animation: none;
+}
+.web-hy-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.web-hy-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.web-hy-title {
+  font-size: calc(12.5px * var(--bs, 1));
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.web-hy-timer {
+  font-size: calc(11px * var(--bs, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.10);
+  color: inherit;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .web-hy-timer {
+  background: rgba(255, 255, 255, 0.12);
+}
+.web-hy-sub {
+  font-size: calc(11.5px * var(--bs, 1));
+  line-height: 1.28;
+  opacity: 0.92;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-hy-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.web-human-yield-bar .mini-btn {
+  font-size: calc(12px * var(--bs, 1));
+  font-weight: 600;
+  padding: calc(5px * var(--bs, 1)) calc(10px * var(--bs, 1));
+  min-height: calc(28px * var(--bs, 1));
+  border-radius: 999px;
+  border: 1px solid rgba(20, 13, 0, 0.24);
+  background: rgba(255, 255, 255, 0.56);
+  color: #140d00;
+  white-space: nowrap;
+}
+.web-human-yield-bar .mini-btn:hover {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(20, 13, 0, 0.44);
+}
+[data-theme="dark"] .web-human-yield-bar .mini-btn {
+  background: rgba(25, 25, 25, 0.56);
+  border-color: rgba(232, 203, 150, 0.36);
+  color: #f7ead0;
+}
+[data-theme="dark"] .web-human-yield-bar .mini-btn:hover {
+  background: rgba(25, 25, 25, 0.82);
+  border-color: rgba(232, 203, 150, 0.65);
+}
+.web-human-yield-bar .mini-btn.web-hy-resume-btn,
+.web-human-yield-bar .mini-btn.web-hy-sync-btn {
+  background: #140d00;
+  color: #fffdf5;
+  border-color: #140d00;
+}
+.web-human-yield-bar .mini-btn.web-hy-resume-btn:hover,
+.web-human-yield-bar .mini-btn.web-hy-sync-btn:hover {
+  background: #291c04;
+}
+[data-theme="dark"] .web-human-yield-bar .mini-btn.web-hy-resume-btn,
+[data-theme="dark"] .web-human-yield-bar .mini-btn.web-hy-sync-btn {
+  background: #f0c975;
+  color: #161208;
+  border-color: #f0c975;
+}
+[data-theme="dark"] .web-human-yield-bar .mini-btn.web-hy-resume-btn:hover,
+[data-theme="dark"] .web-human-yield-bar .mini-btn.web-hy-sync-btn:hover {
+  background: #f7d993;
 }
 #web-url-input {
   flex: 1 1 140px;
@@ -19569,4 +19718,102 @@ html:not(.window-focused) .tool-btn.preview-pill.has-live .preview-pill-dot::aft
 html.reduce-motion .ob-modal {
   transition: none !important;
   transform: none !important;
+}
+
+/* =========================================================================
+   AGENT CO-PILOT LIVE VIRTUAL CURSOR PILL (Sky-Cyan = Agent Activity)
+   Solid high-contrast pill inside #web-native-viewport so CutoutBrowserContainerView
+   punches a zero-bleed rounded hole over live WKWebView in running builds, while
+   deferring automatically when native CoreAnimation CoPilotCursorOverlayView is active.
+   ========================================================================= */
+.web-copilot-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 44;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: min(290px, calc(100% - 20px));
+  padding: 0 11px 0 8px;
+  border-radius: 999px;
+  background: #151c24;
+  border: 1.5px solid rgba(56, 189, 248, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 18px rgba(0, 0, 0, 0.42);
+  color: #f0f7ff;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  will-change: transform, opacity;
+  transform: translate3d(24px, 24px, 0) scale(0.96);
+  transition:
+    transform 155ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease,
+    border-color 120ms ease;
+}
+[data-theme="light"] .web-copilot-cursor {
+  background: #f4faff;
+  border-color: rgba(2, 132, 199, 0.72);
+  color: #0c1726;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 16px rgba(15, 23, 42, 0.18);
+}
+.web-copilot-cursor.show {
+  opacity: 1;
+  visibility: visible;
+}
+.web-copilot-cursor.is-impact {
+  border-color: #7dd3fc;
+}
+.web-copilot-cursor .web-cc-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.web-copilot-cursor.is-impact .web-cc-arrow {
+  transform: scale(0.84) translate(-1px, -1px);
+}
+.web-copilot-cursor .web-cc-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-copilot-cursor .web-cc-step {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.20);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="light"] .web-copilot-cursor .web-cc-step {
+  background: rgba(2, 132, 199, 0.14);
+  color: #0369a1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-copilot-cursor,
+  .web-copilot-cursor .web-cc-arrow {
+    transition: none !important;
+  }
+}
+html[data-reduce-motion="on"] .web-copilot-cursor,
+html[data-reduce-motion="on"] .web-copilot-cursor .web-cc-arrow,
+html.reduce-motion .web-copilot-cursor,
+html.reduce-motion .web-copilot-cursor .web-cc-arrow {
+  transition: none !important;
 }

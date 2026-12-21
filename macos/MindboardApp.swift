@@ -1700,6 +1700,227 @@ final class CutoutBrowserContainerView: NSView {
     }
 }
 
+final class CoPilotCursorOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private let focusRingLayer = CAShapeLayer()
+    private let rippleLayer = CAShapeLayer()
+    private let cursorGroupLayer = CALayer()
+    private let arrowLayer = CAShapeLayer()
+    private let badgeLayer = CALayer()
+    private let badgeTextLayer = CATextLayer()
+    private var hideWorkItem: DispatchWorkItem?
+    private var lastPoint: CGPoint = CGPoint(x: 140, y: 110)
+    private var isShown: Bool = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        setupLayers()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        setupLayers()
+    }
+
+    private func setupLayers() {
+        guard let root = self.layer else { return }
+        let sky = NSColor(srgbRed: 56.0 / 255.0, green: 189.0 / 255.0, blue: 248.0 / 255.0, alpha: 1.0)
+        let skyFill = NSColor(srgbRed: 56.0 / 255.0, green: 189.0 / 255.0, blue: 248.0 / 255.0, alpha: 0.10)
+        let darkStroke = NSColor(srgbRed: 11.0 / 255.0, green: 17.0 / 255.0, blue: 24.0 / 255.0, alpha: 0.96)
+
+        focusRingLayer.fillColor = skyFill.cgColor
+        focusRingLayer.strokeColor = sky.withAlphaComponent(0.72).cgColor
+        focusRingLayer.lineWidth = 1.6
+        focusRingLayer.opacity = 0.0
+        root.addSublayer(focusRingLayer)
+
+        rippleLayer.bounds = CGRect(x: 0, y: 0, width: 34, height: 34)
+        rippleLayer.path = CGPath(ellipseIn: CGRect(x: 1, y: 1, width: 32, height: 32), transform: nil)
+        rippleLayer.fillColor = sky.withAlphaComponent(0.18).cgColor
+        rippleLayer.strokeColor = sky.withAlphaComponent(0.90).cgColor
+        rippleLayer.lineWidth = 1.8
+        rippleLayer.opacity = 0.0
+        root.addSublayer(rippleLayer)
+
+        cursorGroupLayer.bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+        cursorGroupLayer.anchorPoint = CGPoint(x: 0, y: 0)
+        cursorGroupLayer.position = lastPoint
+        cursorGroupLayer.opacity = 0.0
+        root.addSublayer(cursorGroupLayer)
+
+        let arrowPath = CGMutablePath()
+        arrowPath.move(to: CGPoint(x: 1.0, y: 1.0))
+        arrowPath.addLine(to: CGPoint(x: 16.5, y: 8.2))
+        arrowPath.addLine(to: CGPoint(x: 9.6, y: 10.6))
+        arrowPath.addLine(to: CGPoint(x: 7.2, y: 17.5))
+        arrowPath.closeSubpath()
+        arrowLayer.path = arrowPath
+        arrowLayer.fillColor = sky.cgColor
+        arrowLayer.strokeColor = darkStroke.cgColor
+        arrowLayer.lineWidth = 1.5
+        arrowLayer.lineJoin = .round
+        arrowLayer.shadowColor = NSColor.black.cgColor
+        arrowLayer.shadowOpacity = 0.38
+        arrowLayer.shadowRadius = 4.0
+        arrowLayer.shadowOffset = CGSize(width: 0, height: 1.5)
+        cursorGroupLayer.addSublayer(arrowLayer)
+
+        badgeLayer.backgroundColor = NSColor(srgbRed: 21.0 / 255.0, green: 28.0 / 255.0, blue: 36.0 / 255.0, alpha: 0.94).cgColor
+        badgeLayer.borderColor = sky.withAlphaComponent(0.76).cgColor
+        badgeLayer.borderWidth = 1.25
+        badgeLayer.cornerRadius = 11.5
+        badgeLayer.shadowColor = NSColor.black.cgColor
+        badgeLayer.shadowOpacity = 0.36
+        badgeLayer.shadowRadius = 7.0
+        badgeLayer.shadowOffset = CGSize(width: 0, height: 3.0)
+        cursorGroupLayer.addSublayer(badgeLayer)
+
+        badgeTextLayer.font = NSFont.systemFont(ofSize: 11.0, weight: .semibold)
+        badgeTextLayer.fontSize = 11.0
+        badgeTextLayer.foregroundColor = NSColor(srgbRed: 240.0 / 255.0, green: 247.0 / 255.0, blue: 255.0 / 255.0, alpha: 1.0).cgColor
+        badgeTextLayer.alignmentMode = .left
+        badgeTextLayer.truncationMode = .end
+        badgeTextLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        badgeLayer.addSublayer(badgeTextLayer)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        badgeTextLayer.contentsScale = scale
+    }
+
+    func updateCursor(_ payload: [String: Any]) {
+        let vpW = max(120.0, bounds.width)
+        let vpH = max(120.0, bounds.height)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        var targetPt = lastPoint
+        var targetRect: CGRect?
+        if let rArr = payload["rect"] as? [Any], rArr.count >= 4,
+           let rx = (rArr[0] as? NSNumber)?.doubleValue,
+           let ry = (rArr[1] as? NSNumber)?.doubleValue,
+           let rw = (rArr[2] as? NSNumber)?.doubleValue,
+           let rh = (rArr[3] as? NSNumber)?.doubleValue,
+           rw >= 2, rh >= 2 {
+            targetRect = CGRect(x: rx, y: ry, width: rw, height: rh)
+            targetPt = CGPoint(x: rx + rw * 0.5, y: ry + rh * 0.5)
+        }
+        if let pArr = payload["point"] as? [Any], pArr.count >= 2,
+           let px = (pArr[0] as? NSNumber)?.doubleValue,
+           let py = (pArr[1] as? NSNumber)?.doubleValue {
+            targetPt = CGPoint(x: px, y: py)
+        }
+        targetPt.x = min(max(10.0, targetPt.x), vpW - 14.0)
+        targetPt.y = min(max(10.0, targetPt.y), vpH - 14.0)
+        lastPoint = targetPt
+
+        let rawLabel = ((payload["label"] as? String) ?? (payload["action"] as? String) ?? "Co-Pilot")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let stepIdx = (payload["step_index"] as? NSNumber)?.intValue ?? 0
+        let stepTot = (payload["step_total"] as? NSNumber)?.intValue ?? 0
+        let stepSuffix = (stepTot > 1 && stepIdx >= 1) ? "  \(stepIdx)/\(stepTot)" : ""
+        let fullText = (rawLabel.isEmpty ? "Co-Pilot" : String(rawLabel.prefix(40))) + stepSuffix
+
+        let font = NSFont.systemFont(ofSize: 11.0, weight: .semibold)
+        let measuredW = ceil((fullText as NSString).size(withAttributes: [.font: font]).width)
+        let badgeW = min(260.0, max(58.0, measuredW + 18.0))
+        let badgeH: CGFloat = 23.0
+        var badgeX: CGFloat = 14.0
+        var badgeY: CGFloat = 14.0
+        if targetPt.x + badgeX + badgeW > vpW - 8.0 {
+            badgeX = max(-badgeW - 6.0, vpW - 8.0 - targetPt.x - badgeW)
+        }
+        if targetPt.y + badgeY + badgeH > vpH - 8.0 {
+            badgeY = -badgeH - 6.0
+        }
+
+        let phase = (payload["phase"] as? String) ?? "move"
+        let wasShown = isShown
+        isShown = true
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        badgeTextLayer.string = fullText
+        badgeLayer.frame = CGRect(x: badgeX, y: badgeY, width: badgeW, height: badgeH)
+        badgeTextLayer.frame = CGRect(x: 9.0, y: 4.0, width: badgeW - 18.0, height: badgeH - 6.0)
+        if let tr = targetRect {
+            let insetRect = tr.insetBy(dx: -2.0, dy: -2.0)
+            let cr = min(7.0, min(insetRect.width, insetRect.height) * 0.35)
+            focusRingLayer.path = CGPath(roundedRect: insetRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+            focusRingLayer.opacity = 1.0
+        } else {
+            focusRingLayer.opacity = 0.0
+        }
+        if !wasShown || reduceMotion {
+            cursorGroupLayer.position = targetPt
+        }
+        cursorGroupLayer.opacity = 1.0
+        CATransaction.commit()
+
+        if wasShown && !reduceMotion {
+            let moveAnim = CABasicAnimation(keyPath: "position")
+            moveAnim.fromValue = cursorGroupLayer.presentation()?.position ?? cursorGroupLayer.position
+            moveAnim.toValue = targetPt
+            moveAnim.duration = 0.145
+            moveAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+            cursorGroupLayer.position = targetPt
+            cursorGroupLayer.add(moveAnim, forKey: "glide")
+        }
+
+        if phase == "impact" {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            rippleLayer.position = targetPt
+            CATransaction.commit()
+            if !reduceMotion {
+                let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
+                scaleAnim.fromValue = 0.42
+                scaleAnim.toValue = 1.75
+                let fadeAnim = CABasicAnimation(keyPath: "opacity")
+                fadeAnim.fromValue = 0.92
+                fadeAnim.toValue = 0.0
+                let grp = CAAnimationGroup()
+                grp.animations = [scaleAnim, fadeAnim]
+                grp.duration = 0.26
+                grp.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                rippleLayer.opacity = 0.0
+                rippleLayer.add(grp, forKey: "impactRipple")
+
+                let tapAnim = CABasicAnimation(keyPath: "transform.scale")
+                tapAnim.fromValue = 0.84
+                tapAnim.toValue = 1.0
+                tapAnim.duration = 0.13
+                tapAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                arrowLayer.add(tapAnim, forKey: "arrowTap")
+            }
+        }
+
+        hideWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.fadeOutCursor()
+        }
+        hideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.55, execute: work)
+    }
+
+    private func fadeOutCursor() {
+        isShown = false
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.16)
+        cursorGroupLayer.opacity = 0.0
+        focusRingLayer.opacity = 0.0
+        rippleLayer.opacity = 0.0
+        CATransaction.commit()
+    }
+}
+
 private let blockedExternalURLSchemes: Set<String> = [
     "file", "smb", "afp", "nfs", "ftp", "ssh", "telnet", "vnc",
 ]
@@ -1735,6 +1956,7 @@ private func confirmAndOpenExternalURL(_ url: URL, window: NSWindow?) {
 
 final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     let containerView: CutoutBrowserContainerView
+    let copilotCursorView = CoPilotCursorOverlayView(frame: .zero)
     let extensions = BrowserExtensionsManager()
     private let agentScriptSource: String
     private let agentContentWorld = WKContentWorld.world(name: "SpareMonitorAgent")
@@ -1757,6 +1979,15 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     private var lastParentBounds: NSRect = .zero
     private var idleHibernationWorkItem: DispatchWorkItem?
     private let closedBrowserHibernateDelay: TimeInterval = 300.0
+    private var pendingUploadURLs: [URL]?
+    private var pendingUploadExpiry: Date?
+    private var pendingUploadCallback: (([URL]) -> Void)?
+    private static let blockedUploadSegments: Set<String> = [
+        ".ssh", ".aws", ".gnupg", ".kube", ".docker", "keychains", "cookies"
+    ]
+    private static let blockedUploadBasenames: Set<String> = [
+        ".env", ".npmrc", ".netrc", ".pypirc", "credentials", "id_rsa", "id_ed25519", "id_ecdsa"
+    ]
     private static let protectedAudioHosts: Set<String> = [
         "open.spotify.com", "spotify.com",
         "suno.com", "app.suno.ai",
@@ -1780,6 +2011,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         box.layer?.masksToBounds = true
         box.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         box.isHidden = true
+        box.addSubview(self.copilotCursorView)
         self.containerView = box
         super.init()
         self.extensions.onUpdated = { [weak self] reloadActive in
@@ -2139,6 +2371,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         ]
         tabs.append(tab)
         containerView.addSubview(wv)
+        bringCopilotCursorOverlayToFront()
 
         wv.appearance = NSAppearance(named: prefersDarkNewTab ? .darkAqua : .aqua)
         if isBlank {
@@ -2183,6 +2416,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 t.webView.frame = containerView.bounds
             }
         }
+        bringCopilotCursorOverlayToFront()
         CATransaction.commit()
         persistTabs()
         emitState(immediate: true)
@@ -2300,8 +2534,25 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             wv.frame = target
+            bringCopilotCursorOverlayToFront()
             CATransaction.commit()
         }
+    }
+
+    private func bringCopilotCursorOverlayToFront() {
+        let target = containerView.bounds
+        if copilotCursorView.frame != target {
+            copilotCursorView.frame = target
+        }
+        if containerView.subviews.last !== copilotCursorView {
+            containerView.addSubview(copilotCursorView, positioned: .above, relativeTo: nil)
+        }
+    }
+
+    func showCopilotCursor(_ payload: [String: Any]) {
+        guard !containerView.isHidden else { return }
+        bringCopilotCursorOverlayToFront()
+        copilotCursorView.updateCursor(payload)
     }
 
     private func scheduleDebouncedWebViewCommit() {
@@ -2392,6 +2643,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             syncIdleHibernationTimer()
         }
         lastParentBounds = parentBounds
+        bringCopilotCursorOverlayToFront()
         recomputeOverlayCutouts(parentBounds: parentBounds)
         CATransaction.commit()
 
@@ -2518,6 +2770,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         return [
             "channel": "web",
             "engine": "macos-wkwebview",
+            "has_native_cursor": true,
             "open": isVisibleOnCanvas,
             "url": curURL,
             "title": curTitle,
@@ -2549,26 +2802,97 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         DispatchQueue.main.asyncAfter(deadline: .now() + emitStateCoalesceInterval, execute: work)
     }
 
-    private func waitForActiveTabLoad(maxWait: TimeInterval = 2.4, completion: @escaping ([String: Any]) -> Void) {
+    private func finishTabLoadWithSnapshot(tab: RealBrowserTab, attachSnapshot: Bool, hydrationRetriesLeft: Int = 3, completion: @escaping ([String: Any]) -> Void) {
+        var st = self.statePayload()
+        st["ok"] = true
+        guard attachSnapshot, !tab.isBlankNewTab else {
+            completion(st)
+            return
+        }
+        let bootstrap = agentScriptSource.isEmpty ? "" : "\(agentScriptSource);\n"
+        let snapJS = """
+        (function() {
+          if (!window.__mbAgent || window.__mbAgent._v < 7) { \(bootstrap) }
+          if (!window.__mbAgent) return "";
+          return JSON.stringify(window.__mbAgent.act({ action: "snapshot", limit: 85 }));
+        })();
+        """
+        tab.webView.evaluateJavaScript(snapJS, in: nil, in: agentContentWorld) { [weak self] result in
+            if case .success(let val) = result,
+               let s = val as? String, !s.isEmpty,
+               let data = s.data(using: .utf8),
+               let snap = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                let elems = (snap["elements"] as? [Any]) ?? []
+                let heads = (snap["headings"] as? [Any]) ?? []
+                let gate = (snap["gate"] as? String) ?? ""
+                if elems.isEmpty && heads.isEmpty && gate.isEmpty && hydrationRetriesLeft > 0 {
+                    // Empty SPA root shell (<div id="root">): allow up to 360ms total for hydration / Turnstile mount
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                        guard let self = self else {
+                            completion(st)
+                            return
+                        }
+                        self.finishTabLoadWithSnapshot(
+                            tab: tab,
+                            attachSnapshot: attachSnapshot,
+                            hydrationRetriesLeft: hydrationRetriesLeft - 1,
+                            completion: completion
+                        )
+                    }
+                    return
+                }
+                for k in ["elements", "headings", "gate", "snap_id", "layer_sig", "total_elements", "has_more", "console_errors", "network_failures"] {
+                    if let v = snap[k] { st[k] = v }
+                }
+                if let ttl = snap["title"] as? String, !ttl.isEmpty { st["title"] = ttl }
+                if let u = snap["url"] as? String, !u.isEmpty { st["url"] = u }
+            }
+            completion(st)
+        }
+    }
+
+    private func waitForActiveTabLoad(maxWait: TimeInterval = 1.8, attachSnapshot: Bool = true, completion: @escaping ([String: Any]) -> Void) {
         let deadline = Date().addingTimeInterval(maxWait)
-        func poll() {
-            guard let tab = self.activeTab else {
+        var finished = false
+        func finish(_ tab: RealBrowserTab?) {
+            guard !finished else { return }
+            finished = true
+            if let tab = tab {
+                self.finishTabLoadWithSnapshot(tab: tab, attachSnapshot: attachSnapshot, completion: completion)
+            } else {
                 var st = self.statePayload()
                 st["ok"] = true
                 completion(st)
+            }
+        }
+        func poll() {
+            guard !finished else { return }
+            guard let tab = self.activeTab else {
+                finish(nil)
                 return
             }
             if !tab.webView.isLoading || Date() >= deadline {
-                var st = self.statePayload()
-                st["ok"] = true
-                completion(st)
+                finish(tab)
                 return
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            if tab.webView.estimatedProgress >= 0.45 {
+                tab.webView.evaluateJavaScript("document.readyState", in: nil, in: self.agentContentWorld) { res in
+                    guard !finished else { return }
+                    if case .success(let v) = res, let rs = v as? String, (rs == "interactive" || rs == "complete") {
+                        finish(tab)
+                        return
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        poll()
+                    }
+                }
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                 poll()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
             poll()
         }
     }
@@ -2596,9 +2920,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 }
                 if let exact = tabs.first(where: { stripSlash(effectiveTabURL($0)) == stripSlash(norm) }) {
                     activateTab(id: exact.id, focusWebView: false)
-                    var st = statePayload()
-                    st["ok"] = true
-                    completion(st)
+                    finishTabLoadWithSnapshot(tab: exact, attachSnapshot: true, completion: completion)
                     return
                 }
                 if let targetURL = URL(string: norm), isLocalURL(targetURL),
@@ -2732,11 +3054,122 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 }
             }
             return
+        case "upload":
+            guard let tab = activeTab else {
+                completion(["ok": false, "error": "No active tab in SpareMonitor Browser"])
+                return
+            }
+            let (uploadURLs, uploadErr) = validatedUploadURLs(from: cmd)
+            if let uploadErr = uploadErr {
+                completion(["ok": false, "status": "upload_blocked", "error": uploadErr])
+                return
+            }
+            var jsCmd: [String: Any] = ["action": "upload"]
+            if let ref = cmd["ref"] as? String, !ref.isEmpty { jsCmd["ref"] = ref }
+            if let sel = cmd["selector"] as? String, !sel.isEmpty { jsCmd["selector"] = sel }
+            if let txt = cmd["text"] as? String, !txt.isEmpty { jsCmd["text"] = txt }
+            guard let jsCmdData = try? JSONSerialization.data(withJSONObject: jsCmd),
+                  let jsCmdJSON = String(data: jsCmdData, encoding: .utf8) else {
+                completion(["ok": false, "error": "Invalid upload command payload"])
+                return
+            }
+
+            var finished = false
+            var jsTarget: String = "input[type=\"file\"]"
+            let finishOnce: ([String: Any]) -> Void = { [weak self] payload in
+                guard !finished else { return }
+                finished = true
+                self?.pendingUploadURLs = nil
+                self?.pendingUploadExpiry = nil
+                self?.pendingUploadCallback = nil
+                completion(payload)
+            }
+
+            self.pendingUploadURLs = uploadURLs
+            self.pendingUploadExpiry = Date().addingTimeInterval(6.0)
+            self.pendingUploadCallback = { [weak self] delivered in
+                var res: [String: Any] = [
+                    "ok": true,
+                    "action": "upload",
+                    "panel_handled": true,
+                    "files": delivered.map { $0.lastPathComponent },
+                    "paths": delivered.map { $0.path },
+                    "target": jsTarget,
+                    "url": tab.webView.url?.absoluteString ?? "",
+                    "title": tab.webView.title ?? "",
+                    "engine": "macos-wkwebview",
+                ]
+                if let self = self {
+                    let st = self.statePayload()
+                    res["tabs"] = st["tabs"]
+                    res["active_tab_id"] = st["active_tab_id"]
+                }
+                finishOnce(res)
+            }
+
+            let bootstrap = agentScriptSource.isEmpty ? "" : "\(agentScriptSource);\n"
+            let js = """
+            (function() {
+              if (!window.__mbAgent || window.__mbAgent._v < 7) { \(bootstrap) }
+              if (!window.__mbAgent) return JSON.stringify({ ok: false, error: "Page not ready yet" });
+              return JSON.stringify(window.__mbAgent.act(\(jsCmdJSON)));
+            })();
+            """
+            tab.webView.evaluateJavaScript(js, in: nil, in: agentContentWorld) { [weak self] result in
+                switch result {
+                case .failure(let err):
+                    finishOnce(["ok": false, "error": err.localizedDescription])
+                case .success(let val):
+                    if let s = val as? String,
+                       let data = s.data(using: .utf8),
+                       let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        if let t = parsed["target"] as? String, !t.isEmpty {
+                            jsTarget = t
+                        }
+                        if (parsed["ok"] as? Bool) == false {
+                            finishOnce(parsed)
+                            return
+                        }
+                    }
+                    // Give WKWebView up to 1.6s to invoke runOpenPanelWith after el.click()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                        guard !finished else { return }
+                        var fallback: [String: Any] = [
+                            "ok": false,
+                            "action": "upload",
+                            "panel_handled": false,
+                            "target": jsTarget,
+                            "error": "Clicked upload target, but the page did not open a native file chooser.",
+                            "url": tab.webView.url?.absoluteString ?? "",
+                            "title": tab.webView.title ?? "",
+                            "engine": "macos-wkwebview",
+                        ]
+                        if let self = self {
+                            let st = self.statePayload()
+                            fallback["tabs"] = st["tabs"]
+                            fallback["active_tab_id"] = st["active_tab_id"]
+                        }
+                        finishOnce(fallback)
+                    }
+                }
+            }
+            return
         default:
             break
         }
 
-        guard let tab = activeTab else {
+        let actionName = (cmd["action"] as? String ?? "").lowercased()
+        let requestedTabId = (cmd["tab_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pinnedTab: RealBrowserTab?
+        if !requestedTabId.isEmpty, let matchTab = tabs.first(where: { $0.id == requestedTabId }) {
+            if ["click", "dblclick", "hover", "fill", "select", "press", "scroll"].contains(actionName), activeTabId != matchTab.id {
+                activateTab(id: matchTab.id, focusWebView: false)
+            }
+            pinnedTab = matchTab
+        } else {
+            pinnedTab = activeTab
+        }
+        guard let tab = pinnedTab else {
             completion(["ok": false, "error": "No active tab in SpareMonitor Browser"])
             return
         }
@@ -2746,12 +3179,11 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             return
         }
 
-        let actionName = (cmd["action"] as? String ?? "").lowercased()
         let targetWorld: WKContentWorld = (actionName == "eval" && isLocalURL(tab.webView.url)) ? .page : agentContentWorld
         let bootstrap = agentScriptSource.isEmpty ? "" : "\(agentScriptSource);\n"
         let js = """
         (function() {
-          if (!window.__mbAgent || window.__mbAgent._v < 3) { \(bootstrap) }
+          if (!window.__mbAgent || window.__mbAgent._v < 7) { \(bootstrap) }
           if (!window.__mbAgent) return JSON.stringify({ ok: false, error: "Page not ready yet" });
           return JSON.stringify(window.__mbAgent.act(\(cmdJSON)));
         })();
@@ -2967,12 +3399,70 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
     }
 
+    private func validatedUploadURLs(from cmd: [String: Any]) -> ([URL], String?) {
+        var rawPaths: [String] = []
+        if let arr = cmd["paths"] as? [String] {
+            rawPaths.append(contentsOf: arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        }
+        if let single = (cmd["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !single.isEmpty {
+            if !rawPaths.contains(single) { rawPaths.insert(single, at: 0) }
+        }
+        if rawPaths.isEmpty {
+            return ([], "Missing required `path` (or `paths`) for browser file upload.")
+        }
+
+        let fm = FileManager.default
+        let homeReal = fm.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+        let homePrefix = homeReal.hasSuffix("/") ? homeReal : homeReal + "/"
+        var urls: [URL] = []
+
+        for raw in rawPaths {
+            let expanded = (raw as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded).resolvingSymlinksInPath()
+            let realPath = url.path
+            guard realPath.hasPrefix(homePrefix) else {
+                return ([], "Upload path outside home directory is blocked: \(raw)")
+            }
+            let relPath = String(realPath.dropFirst(homePrefix.count))
+            let partsLower = relPath.split(separator: "/").map { $0.lowercased() }
+            if partsLower.contains(where: { Self.blockedUploadSegments.contains($0) }) {
+                return ([], "Upload from sensitive directory is blocked: \(raw)")
+            }
+            let baseLower = url.lastPathComponent.lowercased()
+            if Self.blockedUploadBasenames.contains(baseLower) || baseLower.hasPrefix(".env.") {
+                return ([], "Upload of sensitive credential file is blocked: \(raw)")
+            }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: realPath, isDirectory: &isDir), !isDir.boolValue else {
+                return ([], "Upload file not found or not a regular file: \(raw)")
+            }
+            urls.append(url)
+        }
+        return (urls, nil)
+    }
+
     func webView(
         _ webView: WKWebView,
         runOpenPanelWith parameters: WKOpenPanelParameters,
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping ([URL]?) -> Void
     ) {
+        if let queued = pendingUploadURLs,
+           let expiry = pendingUploadExpiry,
+           Date() < expiry {
+            let cb = pendingUploadCallback
+            pendingUploadURLs = nil
+            pendingUploadExpiry = nil
+            pendingUploadCallback = nil
+            let delivered = parameters.allowsMultipleSelection ? queued : Array(queued.prefix(1))
+            completionHandler(delivered)
+            cb?(delivered)
+            return
+        }
+        pendingUploadURLs = nil
+        pendingUploadExpiry = nil
+        pendingUploadCallback = nil
+
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = parameters.allowsDirectories
@@ -5848,6 +6338,8 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             if let s = senderWebView, let activeChrome = browserChromeWebView, s !== activeChrome { return }
             let rects = (body["rects"] as? [[String: Any]]) ?? []
             rb.updateOverlayCutouts(rects, parentBounds: contentView.bounds)
+        case "copilotCursor":
+            rb.showCopilotCursor(body)
         case "navigate":
             if let u = body["url"] as? String {
                 rb.navigate(url: u, tabId: body["tabId"] as? String)

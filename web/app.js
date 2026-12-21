@@ -27486,7 +27486,28 @@
       try {
         const info = JSON.parse(ev.data);
         if (info && info.channel === 'web' && info.state) {
-          applyWebBrowserModeUI(info.state.mode || 'copilot');
+          applyWebBrowserModeUI(info.state.mode || 'copilot', info.state.confirm_destructive);
+          if (typeof applyBrowserHumanYieldState === 'function' && 'human_yield' in info.state) {
+            applyBrowserHumanYieldState(info.state.human_yield);
+          }
+        }
+      } catch {}
+    });
+
+    es.addEventListener('browser_human_yield', (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (typeof applyBrowserHumanYieldState === 'function') {
+          applyBrowserHumanYieldState(payload);
+        }
+      } catch {}
+    });
+
+    es.addEventListener('browser_cursor', (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (typeof applyBrowserCopilotCursor === 'function') {
+          applyBrowserCopilotCursor(payload);
         }
       } catch {}
     });
@@ -29578,6 +29599,8 @@
   const btnWebChromeClear = document.getElementById('btn-web-chrome-clear');
   const btnWebAgentMode = document.getElementById('btn-web-agent-mode');
   const chkWebCopilot = document.getElementById('chk-web-copilot');
+  const chkWebConfirmDestructive = document.getElementById('chk-web-confirm-destructive');
+  let webUserMinimized = false;
   const btnWebPin = document.getElementById('btn-web-pin');
   const btnWebExt = document.getElementById('btn-web-ext');
   const webExtBrowserLabelEl = document.getElementById('web-ext-browser-label');
@@ -30546,6 +30569,9 @@
       localStorage.setItem('mindboard_chrome_opted_in', '1');
       updateChromeButtonUI();
       if (typeof syncOnboardingKeychainUI === 'function') syncOnboardingKeychainUI();
+      if (typeof completePendingHumanYieldAfterCookieSync === 'function') {
+        completePendingHumanYieldAfterCookieSync(true);
+      }
       if (res.up_to_date) {
         return;
       }
@@ -30558,6 +30584,9 @@
         setTimeout(() => closeChromeImportSheet(), 420);
       }
     } else {
+      if (typeof completePendingHumanYieldAfterCookieSync === 'function') {
+        completePendingHumanYieldAfterCookieSync(false);
+      }
       if (res && res.cancelled) {
         chromeAutosyncCancelledThisSession = true;
       }
@@ -30616,10 +30645,12 @@
     syncNativeBrowserViewportRect(null, { force: true });
   }
 
-  function triggerChromeImport({ silent = false, auto = false } = {}) {
+  function triggerChromeImport({ silent = false, auto = false, domainsOverride = null, preferredBrowserId = '' } = {}) {
     if (chromeImporting) return;
     if (auto && chromeAutosyncCancelledThisSession) return;
-    const picked = chromeProfiles.find((p) => p.id === selectedChromeProfileId) || (() => {
+    const picked = (preferredBrowserId
+      ? (chromeProfiles.find((p) => p.browser_id === preferredBrowserId) || { browser_id: preferredBrowserId, profile_dir: '' })
+      : null) || chromeProfiles.find((p) => p.id === selectedChromeProfileId) || (() => {
       if (selectedChromeProfileId && selectedChromeProfileId.includes('::')) {
         const [browser_id, profile_dir] = selectedChromeProfileId.split('::');
         return { browser_id, profile_dir };
@@ -30646,7 +30677,7 @@
     if (!silent) {
       setChromeStatus('Waiting for macOS Keychain & syncing cookies into WebKit…');
     }
-    const domains = CHROME_SCOPE_DOMAINS[selectedChromeScope] || [];
+    const domains = Array.isArray(domainsOverride) ? domainsOverride : (CHROME_SCOPE_DOMAINS[selectedChromeScope] || []);
     postToNativeBrowser({
       action: auto ? 'autoSyncChromeCookies' : 'importChromeCookies',
       browserId: picked.browser_id || 'auto',
@@ -30787,6 +30818,7 @@
       { el: document.getElementById('toast'), fallbackRadius: 18, requireOpenCls: false },
       { el: document.getElementById('web-omnibox-suggest'), fallbackRadius: 12, requireOpenCls: false },
       { el: document.getElementById('web-downloads-popover'), fallbackRadius: 13, requireOpenCls: true },
+      { el: (!webState.has_native_cursor ? document.getElementById('web-copilot-cursor') : null), fallbackRadius: 14, requireOpenCls: true },
       { el: brandMenuEl, fallbackRadius: 14, alwaysIfPresent: true },
       { el: document.getElementById('voice-hud'), fallbackRadius: 18, requireOpenCls: true },
       { el: document.getElementById('bug-popover'), fallbackRadius: 16, requireOpenCls: true },
@@ -31261,7 +31293,7 @@
   wireBrowserToolbarScroller(document.getElementById('web-nav-actions'));
   wireBrowserToolbarScroller(webTabsStrip);
 
-  function applyWebBrowserModeUI(mode) {
+  function applyWebBrowserModeUI(mode, confirmDestructive) {
     webAgentMode = mode === 'readonly' ? 'readonly' : 'copilot';
     localStorage.setItem('mindboard_web_agent_mode_v2', webAgentMode);
     const isBlank = Boolean(webState.is_blank || !webState.url || webState.url === 'about:blank');
@@ -31286,6 +31318,9 @@
     }
     if (chkWebCopilot) {
       chkWebCopilot.checked = webAgentMode === 'copilot';
+    }
+    if (chkWebConfirmDestructive && typeof confirmDestructive === 'boolean') {
+      chkWebConfirmDestructive.checked = confirmDestructive;
     }
   }
   applyWebBrowserModeUI(webAgentMode);
@@ -31569,6 +31604,7 @@
       webBrowserWin.classList.remove('open');
     }
 
+    webUserMinimized = false;
     webBrowserWin.classList.remove('fullscreen', 'minimized', 'is-compact-pill', 'is-tight-pill', 'dragging-win', 'resizing');
     webBrowserWin.style.removeProperty('--web-min-pill-max-w');
     webBrowserWin.classList.toggle('phone-mode', webPhoneMode);
@@ -31754,8 +31790,10 @@
     }
     webBrowserWin.classList.toggle('minimized', shouldMin);
     if (shouldMin) {
+      webUserMinimized = true;
       webDraggedManually = false;
     } else {
+      webUserMinimized = false;
       webBrowserWin.classList.remove('is-compact-pill', 'is-tight-pill');
       webBrowserWin.style.removeProperty('--web-min-pill-max-w');
     }
@@ -32328,6 +32366,23 @@
   if (chkWebCopilot) {
     chkWebCopilot.addEventListener('change', () => {
       setWebExternalAgentMode(chkWebCopilot.checked ? 'copilot' : 'readonly');
+    });
+  }
+  if (chkWebConfirmDestructive) {
+    chkWebConfirmDestructive.addEventListener('change', async () => {
+      const nextVal = Boolean(chkWebConfirmDestructive.checked);
+      try {
+        await fetch('/api/browser/mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirm_destructive: nextVal }),
+        });
+      } catch {}
+      showToast(
+        nextVal
+          ? 'Browser → 1-tap approval ON for purchases & account deletions'
+          : 'Browser → 1-tap approval OFF for purchases & account deletions'
+      );
     });
   }
   if (btnWebChromeClose) btnWebChromeClose.addEventListener('click', () => closeChromeImportSheet());
@@ -32961,6 +33016,299 @@
     } catch {}
   }
 
+  // =========================================================================
+  // HUMAN HANDOFF ("BRING IT TO ME" -> 1-TAP AUTO-RESUME)
+  // =========================================================================
+  const webHumanYieldBar = document.getElementById('web-human-yield-bar');
+  const webHyTitleEl = document.getElementById('web-hy-title');
+  const webHySubEl = document.getElementById('web-hy-sub');
+  const webHyTimerEl = document.getElementById('web-hy-timer');
+  const btnWebHyExt = document.getElementById('btn-web-hy-ext');
+  const webHyExtLabelEl = document.getElementById('web-hy-ext-label');
+  const btnWebHySync = document.getElementById('btn-web-hy-sync');
+  const btnWebHyResume = document.getElementById('btn-web-hy-resume');
+  const btnWebHyCancel = document.getElementById('btn-web-hy-cancel');
+  let activeHumanYield = null;
+  let humanYieldTickTimer = 0;
+  let pendingHumanYieldCookieResume = false;
+
+  function syncHumanYieldCountdown() {
+    if (!activeHumanYield || !webHyTimerEl) return;
+    const startedSec = Number(activeHumanYield.started_at || (Date.now() / 1000));
+    const totalSec = Math.max(5, Number(activeHumanYield.timeout_s || 90));
+    const elapsed = Math.max(0, (Date.now() / 1000) - startedSec);
+    const rem = Math.max(0, Math.ceil(totalSec - elapsed));
+    webHyTimerEl.textContent = `${rem}s`;
+  }
+
+  const webCopilotCursorEl = document.getElementById('web-copilot-cursor');
+  const webCopilotCursorLabelEl = document.getElementById('web-copilot-cursor-label');
+  const webCopilotCursorStepEl = document.getElementById('web-copilot-cursor-step');
+  let copilotCursorHideTimer = 0;
+  let copilotCursorImpactTimer = 0;
+  let copilotCursorLastPt = [140, 110];
+
+  function hideBrowserCopilotCursor() {
+    if (copilotCursorHideTimer) {
+      clearTimeout(copilotCursorHideTimer);
+      copilotCursorHideTimer = 0;
+    }
+    if (copilotCursorImpactTimer) {
+      clearTimeout(copilotCursorImpactTimer);
+      copilotCursorImpactTimer = 0;
+    }
+    if (webCopilotCursorEl && webCopilotCursorEl.classList.contains('show')) {
+      webCopilotCursorEl.classList.remove('show', 'is-impact');
+      webCopilotCursorEl.setAttribute('aria-hidden', 'true');
+      syncNativeBrowserOverlayCutouts({ trackTransition: true });
+    }
+  }
+
+  function applyBrowserCopilotCursor(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (IS_DETACHED_THREADS || IS_DETACHED_CALENDAR) return;
+    if (!IS_DETACHED_BROWSER && detachedState.browser) return;
+
+    if (
+      webBrowserWin &&
+      (!webBrowserWin.classList.contains('open') || (webBrowserWin.classList.contains('minimized') && !webUserMinimized))
+    ) {
+      openWebBrowser('', { focusOmnibox: false });
+    }
+
+    if (hasNativeBrowserBridge() && webState.has_native_cursor) {
+      if (webCopilotCursorEl && webCopilotCursorEl.classList.contains('show')) {
+        webCopilotCursorEl.classList.remove('show', 'is-impact');
+        webCopilotCursorEl.setAttribute('aria-hidden', 'true');
+      }
+      postToNativeBrowser({ action: 'copilotCursor', ...payload });
+      return;
+    }
+
+    if (!webCopilotCursorEl || !webNativeViewport) return;
+    const vpRect = webNativeViewport.getBoundingClientRect();
+    const vpW = Math.max(120, Math.round(vpRect.width || 640));
+    const vpH = Math.max(120, Math.round(vpRect.height || 480));
+
+    let px = copilotCursorLastPt[0];
+    let py = copilotCursorLastPt[1];
+    if (Array.isArray(payload.point) && payload.point.length >= 2) {
+      const candX = Number(payload.point[0]);
+      const candY = Number(payload.point[1]);
+      if (Number.isFinite(candX) && Number.isFinite(candY)) {
+        px = candX;
+        py = candY;
+        copilotCursorLastPt = [px, py];
+      }
+    } else if (Array.isArray(payload.rect) && payload.rect.length >= 4) {
+      const rx = Number(payload.rect[0]);
+      const ry = Number(payload.rect[1]);
+      const rw = Number(payload.rect[2]);
+      const rh = Number(payload.rect[3]);
+      if (Number.isFinite(rx) && Number.isFinite(ry)) {
+        px = rx + (Number.isFinite(rw) ? rw * 0.5 : 0);
+        py = ry + (Number.isFinite(rh) ? rh * 0.5 : 0);
+        copilotCursorLastPt = [px, py];
+      }
+    } else {
+      px = Math.min(vpW - 120, Math.max(36, copilotCursorLastPt[0] || Math.round(vpW * 0.42)));
+      py = Math.min(vpH - 64, Math.max(36, copilotCursorLastPt[1] || Math.round(vpH * 0.34)));
+    }
+
+    const labelText = String(payload.label || payload.action || 'Co-Pilot').trim().slice(0, 44);
+    if (webCopilotCursorLabelEl) {
+      webCopilotCursorLabelEl.textContent = labelText || 'Co-Pilot';
+    }
+    const sIdx = Number(payload.step_index || 0);
+    const sTot = Number(payload.step_total || 0);
+    if (webCopilotCursorStepEl) {
+      if (sTot > 1 && sIdx >= 1) {
+        webCopilotCursorStepEl.textContent = `${sIdx}/${sTot}`;
+        webCopilotCursorStepEl.hidden = false;
+      } else {
+        webCopilotCursorStepEl.hidden = true;
+      }
+    }
+
+    webCopilotCursorEl.classList.add('show');
+    webCopilotCursorEl.setAttribute('aria-hidden', 'false');
+    const pillRect = webCopilotCursorEl.getBoundingClientRect();
+    const pillW = Math.max(92, Math.min(290, Math.ceil(pillRect.width || 150)));
+    const pillH = Math.max(26, Math.ceil(pillRect.height || 28));
+    const clampedX = Math.max(8, Math.min(Math.max(8, vpW - pillW - 8), Math.round(px - 6)));
+    const clampedY = Math.max(8, Math.min(Math.max(8, vpH - pillH - 8), Math.round(py - 4)));
+
+    const isImpact = payload.phase === 'impact';
+    const scaleVal = isImpact && !isWebReducedMotion() ? 0.96 : 1;
+    webCopilotCursorEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0) scale(${scaleVal})`;
+    if (isImpact) {
+      webCopilotCursorEl.classList.add('is-impact');
+      if (copilotCursorImpactTimer) clearTimeout(copilotCursorImpactTimer);
+      copilotCursorImpactTimer = setTimeout(() => {
+        copilotCursorImpactTimer = 0;
+        if (webCopilotCursorEl && webCopilotCursorEl.classList.contains('show')) {
+          webCopilotCursorEl.classList.remove('is-impact');
+          webCopilotCursorEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0) scale(1)`;
+          syncNativeBrowserOverlayCutouts({ trackTransition: true });
+        }
+      }, 125);
+    } else {
+      webCopilotCursorEl.classList.remove('is-impact');
+    }
+
+    syncNativeBrowserOverlayCutouts({ force: true, trackTransition: !isWebReducedMotion() });
+    if (copilotCursorHideTimer) clearTimeout(copilotCursorHideTimer);
+    copilotCursorHideTimer = setTimeout(hideBrowserCopilotCursor, 1550);
+  }
+
+  function applyBrowserHumanYieldState(payload) {
+    if (IS_DETACHED_THREADS || IS_DETACHED_CALENDAR) return;
+    const isActive = Boolean(payload && payload.active && payload.yield_id);
+    if (!isActive) {
+      const wasActive = Boolean(activeHumanYield);
+      activeHumanYield = null;
+      pendingHumanYieldCookieResume = false;
+      if (humanYieldTickTimer) {
+        clearInterval(humanYieldTickTimer);
+        humanYieldTickTimer = 0;
+      }
+      if (webHumanYieldBar && !webHumanYieldBar.hidden) {
+        webHumanYieldBar.hidden = true;
+        if (btnWebHySync) btnWebHySync.style.display = 'none';
+        syncNativeBrowserViewportRect(null, { force: true });
+        requestAnimationFrame(() => syncNativeBrowserViewportRect(null, { force: true }));
+      }
+      if (wasActive && payload && payload.resolution === 'gate_cleared') {
+        showToast('Verification cleared — agent resumed automatically');
+        playTactileTone({ fStart: 520, fEnd: 780, dur: 0.055, gain: 0.032 });
+      }
+      return;
+    }
+
+    const isNewYield = !activeHumanYield || activeHumanYield.yield_id !== payload.yield_id;
+    activeHumanYield = { ...payload };
+    const gate = String(payload.gate || 'custom');
+    const domain = String(payload.domain || hostForWebUrl(payload.url || webState.url || '') || 'this site');
+    let headline = `Your turn · ${domain}`;
+    if (gate === 'captcha_or_challenge') {
+      headline = `Your tap needed · ${domain}`;
+    } else if (gate === 'payment_field') {
+      headline = `Protected input · ${domain}`;
+    } else if (gate === 'login_or_2fa') {
+      headline = `Sign-in needed · ${domain}`;
+    } else if (gate === 'confirm_destructive') {
+      headline = `Confirm action · ${domain}`;
+    }
+    if (webHyTitleEl) webHyTitleEl.textContent = headline;
+    if (webHySubEl) {
+      webHySubEl.textContent = String(payload.reason || 'Complete this step below, then click Resume Agent.');
+    }
+    if (btnWebHyResume) {
+      btnWebHyResume.textContent = gate === 'confirm_destructive' ? 'Approve Action' : 'Resume Agent';
+    }
+    if (btnWebHyExt) {
+      btnWebHyExt.style.display = gate === 'confirm_destructive' ? 'none' : '';
+    }
+    const extMeta = typeof getActiveExternalBrowserMeta === 'function'
+      ? getActiveExternalBrowserMeta()
+      : { short_label: 'Browser' };
+    if (webHyExtLabelEl) {
+      webHyExtLabelEl.textContent = `Pass in ${extMeta.short_label || 'Browser'} ↗`;
+    }
+
+    // Bring the Browser Pane and exact tab straight to the user if docked here
+    if (!IS_DETACHED_BROWSER && !detachedState.browser) {
+      if (!webBrowserWin || !webBrowserWin.classList.contains('open') || webBrowserWin.classList.contains('minimized')) {
+        openWebBrowser('', { focusOmnibox: false });
+      }
+    }
+    if (isNewYield && payload.tab_id && hasNativeBrowserBridge() && payload.tab_id !== webState.active_tab_id) {
+      postToNativeBrowser({
+        action: 'agentCmd',
+        cmd_id: `hy-focus-${Date.now()}`,
+        cmd: { channel: 'web', action: 'switch_tab', tab_id: String(payload.tab_id) },
+      });
+    }
+
+    if (webHumanYieldBar) {
+      webHumanYieldBar.hidden = false;
+    }
+    syncHumanYieldCountdown();
+    if (!humanYieldTickTimer) {
+      humanYieldTickTimer = setInterval(syncHumanYieldCountdown, 1000);
+    }
+    syncNativeBrowserViewportRect(null, { force: true });
+    requestAnimationFrame(() => syncNativeBrowserViewportRect(null, { force: true }));
+
+    if (isNewYield) {
+      playTactileTone({ fStart: 580, fEnd: 740, dur: 0.06, gain: 0.036 });
+      setTimeout(() => playTactileTone({ fStart: 740, fEnd: 920, dur: 0.065, gain: 0.032 }), 95);
+      if (!IS_DETACHED_BROWSER && detachedState.browser) {
+        showToast(`${headline} — complete in detached Browser window`);
+      }
+    }
+  }
+
+  async function resolveBrowserHumanYield(action = 'complete', resolution = '') {
+    const yid = activeHumanYield ? activeHumanYield.yield_id : '';
+    try {
+      await fetch('/api/browser/human-yield', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, yield_id: yid, resolution }),
+      });
+    } catch {}
+    applyBrowserHumanYieldState({ active: false, yield_id: yid, action, resolution });
+  }
+
+  function completePendingHumanYieldAfterCookieSync(ok) {
+    if (!pendingHumanYieldCookieResume || !activeHumanYield) return;
+    pendingHumanYieldCookieResume = false;
+    if (!ok) return;
+    // Allow WKWebView 850ms to reload the tab with freshly imported cf_clearance / login cookies before snapshotting
+    setTimeout(() => {
+      if (activeHumanYield) {
+        resolveBrowserHumanYield('complete', 'external_cookie_synced');
+      }
+    }, 850);
+  }
+
+  if (btnWebHyResume) {
+    btnWebHyResume.addEventListener('click', () => {
+      playTactileTone({ fStart: 520, fEnd: 780, dur: 0.05, gain: 0.03 });
+      resolveBrowserHumanYield('complete', 'user_confirmed');
+    });
+  }
+  if (btnWebHyCancel) {
+    btnWebHyCancel.addEventListener('click', () => {
+      resolveBrowserHumanYield('cancel', 'user_cancelled');
+    });
+  }
+  if (btnWebHyExt) {
+    btnWebHyExt.addEventListener('click', () => {
+      popoutActiveTabInExternalBrowser();
+      if (btnWebHySync) btnWebHySync.style.display = 'inline-flex';
+    });
+  }
+  if (btnWebHySync) {
+    btnWebHySync.addEventListener('click', () => {
+      pendingHumanYieldCookieResume = true;
+      if (hasNativeBrowserBridge()) {
+        const extMeta = typeof getActiveExternalBrowserMeta === 'function' ? getActiveExternalBrowserMeta() : null;
+        const prefBid = (extMeta && extMeta.id && extMeta.id !== 'safari' && extMeta.id !== 'firefox') ? extMeta.id : '';
+        triggerChromeImport({ silent: false, auto: false, domainsOverride: [], preferredBrowserId: prefBid });
+      } else {
+        resolveBrowserHumanYield('complete', 'external_manual');
+      }
+    });
+  }
+  fetch('/api/browser/human-yield')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (d && d.active && d.human_yield) applyBrowserHumanYieldState(d.human_yield);
+    })
+    .catch(() => {});
+
   async function handleAgentBrowserCommand(cmd) {
     if (IS_DETACHED_THREADS) return;
     if (!IS_DETACHED_BROWSER && detachedState.browser) return;
@@ -32970,9 +33318,22 @@
 
     if (hasNativeBrowserBridge()) {
       let nativeCmd = { ...cmd };
-      if (act === 'open' || act === 'navigate' || act === 'new_tab' || act === 'switch_tab') {
-        // Reveal browser pane without clobbering the active tab or double-navigating
-        if (!webBrowserWin || !webBrowserWin.classList.contains('open') || webBrowserWin.classList.contains('minimized')) {
+      const isExplicitOpenNav = act === 'open' || act === 'navigate' || act === 'new_tab' || act === 'switch_tab';
+      if (
+        isExplicitOpenNav ||
+        act === 'click' ||
+        act === 'dblclick' ||
+        act === 'hover' ||
+        act === 'fill' ||
+        act === 'select' ||
+        act === 'press' ||
+        act === 'scroll' ||
+        act === 'upload'
+      ) {
+        // Reveal browser pane without clobbering the active tab or overriding an explicit user minimize on background clicks
+        const shouldReveal = !webBrowserWin || !webBrowserWin.classList.contains('open') ||
+          (webBrowserWin.classList.contains('minimized') && (isExplicitOpenNav || !webUserMinimized));
+        if (shouldReveal) {
           openWebBrowser('', { focusOmnibox: false });
         }
         if (act === 'open' && targetUrl && !cmd.same_tab && !cmd.tab_id) {

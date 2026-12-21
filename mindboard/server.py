@@ -2171,7 +2171,11 @@ def make_server(
         resolved_bug_endpoint = str(os.environ.get("SPAREMONITOR_BUG_ENDPOINT") or "").strip()
     else:
         resolved_bug_endpoint = DEFAULT_BUG_INTAKE_URL if enable_live_context else ""
-    browser_bridge = BrowserBridge(default_mode=str(prefs_store.get().get("browser_agent_mode") or "copilot"))
+    init_prefs = prefs_store.get()
+    browser_bridge = BrowserBridge(
+        default_mode=str(init_prefs.get("browser_agent_mode") or "copilot"),
+        confirm_destructive=bool(init_prefs.get("browser_confirm_destructive", True)),
+    )
     pin_store = WebPinStore(_state_path(".mindboard-pins.json"))
     history_store = WebHistoryStore(_state_path(".mindboard-browser-history.json"))
     hub = EventHub()
@@ -3685,6 +3689,11 @@ def make_server(
                 self._send_json(browser_bridge.get_status(ch))
                 return
 
+            if path == "/api/browser/human-yield":
+                hy = browser_bridge.get_human_yield()
+                self._send_json({"ok": True, "active": bool(hy), "human_yield": hy})
+                return
+
             if path == "/api/browser/agent-script":
                 self._send_bytes(BROWSER_AGENT_JS.encode("utf-8"), "application/javascript; charset=utf-8")
                 return
@@ -5023,8 +5032,20 @@ def make_server(
 
             if parsed.path == "/api/browser/mode":
                 try:
-                    next_state = browser_bridge.set_web_mode(str(body.get("mode") or ""))
-                    prefs_store.update({"browser_agent_mode": str(next_state.get("mode") or "copilot")})
+                    raw_mode = body.get("mode")
+                    raw_cd = body["confirm_destructive"] if "confirm_destructive" in body else None
+                    if (raw_mode is None or not str(raw_mode).strip()) and raw_cd is None:
+                        raise ValueError("Specify `mode` ('copilot'|'readonly') and/or `confirm_destructive` (bool).")
+                    next_state = browser_bridge.set_web_mode(
+                        str(raw_mode) if raw_mode is not None else None,
+                        confirm_destructive=bool(raw_cd) if raw_cd is not None else None,
+                    )
+                    prefs_store.update(
+                        {
+                            "browser_agent_mode": str(next_state.get("mode") or "copilot"),
+                            "browser_confirm_destructive": bool(next_state.get("confirm_destructive", True)),
+                        }
+                    )
                     hub.broadcast("browser_state", {"channel": "web", "state": next_state, "at": now_iso()})
                     self._send_json({"ok": True, "channel": "web", "state": next_state})
                 except ValueError as exc:
@@ -5089,6 +5110,19 @@ def make_server(
                 res_obj = body.get("result") if isinstance(body.get("result"), dict) else body
                 matched = browser_bridge.complete_command(cid, res_obj)
                 self._send_json({"ok": True, "matched": matched})
+                return
+
+            if parsed.path == "/api/browser/human-yield":
+                hy_act = str(body.get("action") or "complete").strip().lower()
+                hy_id = str(body.get("yield_id") or "").strip() or None
+                hy_res = str(body.get("resolution") or "").strip()
+                resolved = browser_bridge.resolve_human_yield(
+                    hy_id,
+                    action=hy_act,
+                    resolution=hy_res,
+                    broadcast_fn=hub.broadcast,
+                )
+                self._send_json(resolved, 200 if resolved.get("ok") else 409)
                 return
 
             if parsed.path == "/api/browser/act":
@@ -5173,7 +5207,13 @@ def make_server(
                     history_store.record(str(payload.get("url") or raw_u), "", typed=False)
                 req_timeout = float(body["timeout"]) if body.get("timeout") is not None else None
                 res = browser_bridge.execute_command(ch, act, payload, hub.broadcast, timeout=req_timeout)
-                status_code = 200 if res.get("ok") else (403 if res.get("status") in ("readonly_blocked", "yield_to_human", "eval_blocked") else 400)
+                status_code = 200 if res.get("ok") else (
+                    403 if res.get("status") in ("readonly_blocked", "yield_to_human", "eval_blocked")
+                    else (
+                        409 if res.get("status") in ("human_cancelled", "stale_ref", "busy_awaiting_human", "browser_busy")
+                        else 400
+                    )
+                )
                 self._send_json(res, status_code)
                 return
 
