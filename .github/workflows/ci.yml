@@ -40,7 +40,43 @@ jobs:
       - name: Syntax check frontend JavaScript
         run: node --check web/app.js
 
-      - name: Run full pytest suite (including G1 security gates)
+      - name: Version parity & MCP protocol/annotations audit
+        run: |
+          python3 - <<'PY'
+          import json, re, subprocess, sys
+          from pathlib import Path
+          import mindboard
+          from mindboard.mcp_server import TOOLS
+
+          ver = mindboard.__version__
+          pyproj = Path("pyproject.toml").read_text(encoding="utf-8")
+          m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproj, re.M)
+          assert m_py and m_py.group(1) == ver, f"pyproject.toml ({m_py and m_py.group(1)}) != mindboard.__version__ ({ver})"
+
+          build_sh = Path("macos/build_app.sh").read_text(encoding="utf-8")
+          m_sh = re.search(r'^APP_VERSION="([^"]+)"', build_sh, re.M)
+          assert m_sh and m_sh.group(1) == ver, f"build_app.sh ({m_sh and m_sh.group(1)}) != mindboard.__version__ ({ver})"
+
+          # Subprocess MCP stdio handshake + 4-boolean annotations check
+          proc = subprocess.Popen(
+              [sys.executable, "-m", "mindboard", "mcp"],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+          )
+          req = "\n".join([
+              json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+              json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+          ]) + "\n"
+          out, err = proc.communicate(req, timeout=10)
+          lines = [json.loads(ln) for ln in out.splitlines() if ln.strip()]
+          assert len(lines) == 2 and len(lines[1]["result"]["tools"]) == len(TOOLS), err
+          for t in lines[1]["result"]["tools"]:
+              ann = t.get("annotations") or {}
+              for k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                  assert isinstance(ann.get(k), bool), f"{t['name']} missing boolean {k}"
+          print(f"Version parity ({ver}) & MCP stdio audit ({len(TOOLS)} tools) passed.")
+          PY
+
+      - name: Run full pytest suite (including G1 security gates & Co-Pilot stress tests)
         run: pytest -q
 
       - name: Clean-HOME server boot & health smoke test
@@ -93,9 +129,24 @@ jobs:
                   proc.terminate()
                   out, err = proc.communicate(timeout=5)
                   raise AssertionError(f"Timed out waiting for /api/health\nSTDOUT:\n{out}\nSTDERR:\n{err}")
+              import mindboard
               assert health["ok"] is True, health
               assert health["service"] == "sparemonitor", health
-              assert health["version"] == "1.0.0", health
+              assert health["version"] == mindboard.__version__, health
+
+              # Verify unauthenticated mutating POST is rejected (401/403) and authenticated GET /api/browser/status succeeds
+              import urllib.error
+              bad_req = urllib.request.Request(
+                  f"http://127.0.0.1:{port}/api/browser/mode",
+                  data=b'{"mode":"readonly"}',
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  opener.open(bad_req, timeout=3.0)
+                  raise AssertionError("Expected 401/403 on unauthenticated POST /api/browser/mode")
+              except urllib.error.HTTPError as exc:
+                  assert exc.code in (401, 403), f"Expected 401/403, got {exc.code}"
 
               token_file = data_dir / "server.token"
               assert token_file.is_file(), "Expected server.token in SPAREMONITOR_DATA_DIR"
@@ -108,6 +159,15 @@ jobs:
                   assert resp.status == 200
                   html = resp.read().decode("utf-8", errors="replace")
               assert f'window.__SM_TOKEN__="{token}";' in html
+
+              st_req = urllib.request.Request(
+                  f"http://127.0.0.1:{port}/api/browser/status?channel=web",
+                  headers={"X-SpareMonitor-Token": token},
+                  method="GET",
+              )
+              with opener.open(st_req, timeout=3.0) as st_resp:
+                  st_obj = json.loads(st_resp.read().decode("utf-8"))
+                  assert st_obj.get("ok") is True
               print("Clean-HOME smoke test passed:", health)
           finally:
               proc.terminate()
@@ -117,3 +177,12 @@ jobs:
                   proc.kill()
                   proc.wait(timeout=3)
           PY
+
+      - name: Native macOS Swift compile & bundle seal check
+        if: runner.os == 'macOS'
+        run: |
+          ./macos/build_app.sh --no-install
+          test -x build/SpareMonitor.app/Contents/MacOS/SpareMonitor
+          test -x build/SpareMonitor.app/Contents/MacOS/SpareMonitorAXDispatch
+          test -f build/SpareMonitor.app/Contents/Resources/browser_agent.js
+          codesign --verify --deep --strict build/SpareMonitor.app

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mindboard"
-version = "1.0.1"
+version = "1.0.2"
 description = "SpareMonitor — open-source real-time spatial workspace and second-screen command center over living docs, AI chats, and a built-in browser."
 readme = "README.md"
 license = { file = "LICENSE" }
