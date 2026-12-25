@@ -9,6 +9,7 @@ import http.client
 import json
 import mimetypes
 import os
+import platform
 import queue
 import re
 import secrets
@@ -38,6 +39,12 @@ from mindboard.ai_engine import (
     synthesize_voice_tts,
     test_ai_provider,
     transcribe_voice_audio,
+)
+from mindboard.automations import (
+    AutomationsStore,
+    SerializedAutomationRunner,
+    execute_automation_item,
+    start_automation_scheduler,
 )
 from mindboard.browser_bridge import (
     BROWSER_AGENT_JS,
@@ -1992,7 +1999,7 @@ def _start_watcher(
     return t
 
 
-_UPDATE_RELEASES_API = "https://api.github.com/repos/troysatchell/sparemonitor/releases/latest"
+_UPDATE_RELEASES_API = "https://sparemonitor.com/api/version"
 _UPDATE_DOWNLOAD_URL = "https://sparemonitor.com/download"
 _UPDATE_RELEASES_PREFIX = "https://github.com/troysatchell/sparemonitor/releases/"
 _UPDATE_CACHE_TTL_SEC = 6 * 3600
@@ -2022,7 +2029,7 @@ def _is_newer_version(latest: str, current: str) -> bool:
     return _parse_semver(l_clean) > _parse_semver(c_clean)
 
 
-def check_for_app_update(force: bool = False) -> dict[str, Any]:
+def check_for_app_update(force: bool = False, *, client_id: str = "") -> dict[str, Any]:
     now = time.time()
     with _UPDATE_CACHE_LOCK:
         cached = _UPDATE_CACHE.get("payload")
@@ -2042,10 +2049,20 @@ def check_for_app_update(force: bool = False) -> dict[str, Any]:
         "checked_at": int(now),
     }
     try:
+        from urllib.parse import urlencode
+
+        mac_ver = platform.mac_ver()[0] if platform.system() == "Darwin" else ""
+        os_label = f"macOS-{mac_ver}" if mac_ver else platform.system()
+        params: dict[str, str] = {"v": str(__version__), "os": os_label}
+        clean_cid = str(client_id or "").strip().lower()
+        if clean_cid and re.fullmatch(r"[a-f0-9-]{12,64}", clean_cid):
+            params["id"] = clean_cid
+        sep = "&" if "?" in _UPDATE_RELEASES_API else "?"
+        req_url = f"{_UPDATE_RELEASES_API}{sep}{urlencode(params)}"
         req = urllib.request.Request(
-            _UPDATE_RELEASES_API,
+            req_url,
             headers={
-                "Accept": "application/vnd.github+json",
+                "Accept": "application/json",
                 "User-Agent": f"SpareMonitor/{__version__}",
             },
         )
@@ -2165,6 +2182,7 @@ def make_server(
     prefs_store = PreferencesStore(_state_path(".mindboard-prefs.json"))
     progress_store = DailyProgressStore(_state_path(".mindboard-progress.json"))
     bug_store = BugReportStore(_state_path(".mindboard-bug-reports.json"))
+    automations_store = AutomationsStore(_state_path(".mindboard-automations.json"))
     if bug_endpoint is not None:
         resolved_bug_endpoint = str(bug_endpoint).strip()
     elif "SPAREMONITOR_BUG_ENDPOINT" in os.environ:
@@ -2172,15 +2190,40 @@ def make_server(
     else:
         resolved_bug_endpoint = DEFAULT_BUG_INTAKE_URL if enable_live_context else ""
     init_prefs = prefs_store.get()
+    init_browser_mode = str(init_prefs.get("browser_agent_mode") or "copilot").strip().lower()
+    if init_browser_mode not in ("readonly", "copilot", "auto"):
+        init_browser_mode = "copilot"
     browser_bridge = BrowserBridge(
-        default_mode=str(init_prefs.get("browser_agent_mode") or "copilot"),
-        confirm_destructive=bool(init_prefs.get("browser_confirm_destructive", True)),
+        default_mode=init_browser_mode,
+        confirm_destructive=bool(init_prefs.get("browser_confirm_destructive", init_browser_mode != "auto")),
     )
     pin_store = WebPinStore(_state_path(".mindboard-pins.json"))
     history_store = WebHistoryStore(_state_path(".mindboard-browser-history.json"))
     hub = EventHub()
     stop_event = threading.Event()
     boot_id = str(int(time.time() * 1000))
+
+    automations_runner = SerializedAutomationRunner(
+        automations_store,
+        stop_event,
+        execute_fn=lambda cur: execute_automation_item(
+            cur,
+            browser_bridge=browser_bridge,
+            broadcast_fn=hub.broadcast,
+            workspace_root=str(repo_root),
+        ),
+        on_change=lambda snap: hub.broadcast("automations_updated", snap),
+    )
+
+    def _run_automation_item_async(item_id: str) -> None:
+        automations_runner.enqueue(item_id)
+
+    start_automation_scheduler(
+        automations_store,
+        stop_event,
+        on_execute=_run_automation_item_async,
+        interval_seconds=15.0,
+    )
     auth_token = secrets.token_urlsafe(32)
     session_cookie_val = hmac.new(auth_token.encode("utf-8"), b"sm-loopback-session", hashlib.sha256).hexdigest()
     live_cache: _RevisionCache = _RevisionCache()
@@ -3051,8 +3094,9 @@ def make_server(
                 return
 
             if path == "/api/update-check":
-                force_check = (query.get("force", ["0"])[0] or "0").strip().lower() in {"1", "true", "yes"}
-                self._send_json(check_for_app_update(force=force_check))
+                force_check = (qs.get("force", ["0"])[0] or "0").strip().lower() in {"1", "true", "yes"}
+                anon_cid = prefs_store.get_anonymous_client_id()
+                self._send_json(check_for_app_update(force=force_check, client_id=anon_cid))
                 return
 
             if path == "/api/activity":
@@ -3643,6 +3687,14 @@ def make_server(
                 self._send_json(bug_store.build_payload())
                 return
 
+            if path == "/api/automations":
+                snap = automations_store.snapshot()
+                st_filter = (qs.get("status") or [""])[0].strip().lower()
+                if st_filter:
+                    snap["items"] = [it for it in snap.get("items") or [] if str(it.get("status") or "").lower() == st_filter]
+                self._send_json(snap)
+                return
+
             if path == "/api/briefing":
                 workspaces = _collect_all_workspaces(store, live_cache)
                 dm = _dismissed_map()
@@ -4146,6 +4198,177 @@ def make_server(
                     self._send_json({"ok": False, "error": str(exc)}, 400)
                 return
 
+            if parsed.path == "/api/automations/propose":
+                try:
+                    card = automations_store.propose(body if isinstance(body, dict) else {})
+                    snap = automations_store.snapshot()
+                    hub.broadcast("automations_updated", snap)
+                    self._send_json({"ok": True, "item": card, "counts": snap.get("counts")})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+
+            if parsed.path == "/api/automations/heartbeat":
+                try:
+                    rec = automations_store.heartbeat(body if isinstance(body, dict) else {})
+                    snap = automations_store.snapshot()
+                    hub.broadcast("automations_updated", snap)
+                    self._send_json({"ok": True, "run": rec, "counts": snap.get("counts")})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+
+            if parsed.path == "/api/automations/action":
+                item_id = str(body.get("id") or "").strip()
+                act = str(body.get("action") or "").strip().lower()
+                if not act:
+                    self._send_json({"ok": False, "error": "action is required"}, 400)
+                    return
+                try:
+                    if act == "set_mode":
+                        settings = automations_store.update_settings({"default_approve_mode": body.get("mode")})
+                        snap = automations_store.snapshot()
+                        hub.broadcast("automations_updated", snap)
+                        self._send_json({"ok": True, "settings": settings, "snapshot": snap})
+                        return
+
+                    if act == "rebalance_cadence":
+                        start_now = bool(body.get("start_first_now", True))
+                        reb = automations_store.rebalance_scheduled_cadence(start_first_now=start_now)
+                        for iid in reb.get("immediate_ids") or []:
+                            _run_automation_item_async(iid)
+                        snap = automations_store.snapshot()
+                        hub.broadcast("automations_updated", snap)
+                        self._send_json({"ok": True, "rebalance": reb, "snapshot": snap})
+                        return
+
+                    if act == "approve_all":
+                        mode = str(body.get("mode") or automations_store.get_settings().get("default_approve_mode") or "natural_cadence").lower()
+                        snap_pre = automations_store.snapshot()
+                        ready = [
+                            it
+                            for it in (snap_pre.get("items") or [])
+                            if it.get("status") in ("pending_approval", "tweak_requested", "failed")
+                            and not (isinstance(it.get("lint"), dict) and it["lint"].get("ok") is False)
+                        ]
+                        ready.sort(
+                            key=lambda it: (
+                                0 if ("v10" in str(it.get("id") or "").lower() and it.get("format") != "quote_tweet")
+                                else (1 if "pinned" in str(it.get("id") or "").lower() else (2 if it.get("format") == "quote_tweet" else 3)),
+                                0 if str(it.get("account") or "").lower() == "@sparemonitor" else 1,
+                            )
+                        )
+                        approved_ids: list[str] = []
+                        for it in ready:
+                            iid = str(it.get("id") or "")
+                            if mode == "now":
+                                _run_automation_item_async(iid)
+                            else:
+                                slot = automations_store.compute_natural_cadence_slot(it)
+                                if slot is None:
+                                    _run_automation_item_async(iid)
+                                else:
+                                    automations_store.update_item(
+                                        iid,
+                                        {
+                                            "status": "scheduled",
+                                            "scheduled_at": slot.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                            "last_error": "",
+                                        },
+                                    )
+                            approved_ids.append(iid)
+                        snap = automations_store.snapshot()
+                        hub.broadcast("automations_updated", snap)
+                        self._send_json({"ok": True, "approved_ids": approved_ids, "snapshot": snap})
+                        return
+
+                    if not item_id:
+                        self._send_json({"ok": False, "error": "id is required"}, 400)
+                        return
+                    if act == "delete":
+                        removed = automations_store.delete_item(item_id)
+                        snap = automations_store.snapshot()
+                        hub.broadcast("automations_updated", snap)
+                        self._send_json({"ok": removed, "snapshot": snap})
+                        return
+                    cur = automations_store.get_item(item_id)
+                    if cur is None:
+                        self._send_json({"ok": False, "error": f"item '{item_id}' not found"}, 404)
+                        return
+                    edit_patch: dict[str, Any] = {}
+                    for fld in ("subject", "body", "reply"):
+                        if fld in body and isinstance(body.get(fld), str):
+                            edit_patch[fld] = str(body.get(fld) or "").strip()
+                    if act == "edit":
+                        updated = automations_store.update_item(item_id, edit_patch)
+                    elif act == "approve":
+                        lint_info = cur.get("lint") if isinstance(cur.get("lint"), dict) else {}
+                        if lint_info.get("ok") is False:
+                            errs = lint_info.get("errors") or ["Pre-flight checks failed"]
+                            self._send_json({"ok": False, "error": "; ".join(str(e) for e in errs)}, 400)
+                            return
+                        if edit_patch:
+                            cur = automations_store.update_item(item_id, edit_patch)
+                        mode = str(body.get("mode") or automations_store.get_settings().get("default_approve_mode") or "natural_cadence").lower()
+                        if mode == "now":
+                            _run_automation_item_async(item_id)
+                            updated = automations_store.get_item(item_id) or cur
+                        else:
+                            slot = automations_store.compute_natural_cadence_slot(cur)
+                            if slot is None:
+                                _run_automation_item_async(item_id)
+                                updated = automations_store.get_item(item_id) or cur
+                            else:
+                                updated = automations_store.update_item(
+                                    item_id,
+                                    {
+                                        "status": "scheduled",
+                                        "scheduled_at": slot.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "last_error": "",
+                                    },
+                                )
+                    elif act == "approve_now":
+                        lint_info = cur.get("lint") if isinstance(cur.get("lint"), dict) else {}
+                        if lint_info.get("ok") is False:
+                            errs = lint_info.get("errors") or ["Pre-flight checks failed"]
+                            self._send_json({"ok": False, "error": "; ".join(str(e) for e in errs)}, 400)
+                            return
+                        if edit_patch:
+                            automations_store.update_item(item_id, edit_patch)
+                        _run_automation_item_async(item_id)
+                        updated = automations_store.get_item(item_id) or cur
+                    elif act == "schedule":
+                        sched_at = str(body.get("scheduled_at") or "").strip()
+                        if not sched_at:
+                            self._send_json({"ok": False, "error": "scheduled_at ISO timestamp required"}, 400)
+                            return
+                        lint_info = cur.get("lint") if isinstance(cur.get("lint"), dict) else {}
+                        if lint_info.get("ok") is False:
+                            errs = lint_info.get("errors") or ["Pre-flight checks failed"]
+                            self._send_json({"ok": False, "error": "; ".join(str(e) for e in errs)}, 400)
+                            return
+                        edit_patch.update({"status": "scheduled", "scheduled_at": sched_at, "last_error": ""})
+                        updated = automations_store.update_item(item_id, edit_patch)
+                    elif act == "tweak":
+                        note = str(body.get("note") or body.get("tweak_note") or "").strip()
+                        edit_patch.update({"status": "tweak_requested", "tweak_note": note})
+                        updated = automations_store.update_item(item_id, edit_patch)
+                    elif act == "skip":
+                        edit_patch.update({"status": "skipped", "scheduled_at": ""})
+                        updated = automations_store.update_item(item_id, edit_patch)
+                    elif act == "reopen":
+                        edit_patch.update({"status": "pending_approval", "scheduled_at": "", "last_error": ""})
+                        updated = automations_store.update_item(item_id, edit_patch)
+                    else:
+                        self._send_json({"ok": False, "error": f"Unknown action: {act}"}, 400)
+                        return
+                    snap = automations_store.snapshot()
+                    hub.broadcast("automations_updated", snap)
+                    self._send_json({"ok": True, "item": updated, "snapshot": snap})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+
             if parsed.path == "/api/briefing/check":
                 item_id = str(body.get("id") or "").strip()
                 if not item_id:
@@ -4272,6 +4495,7 @@ def make_server(
                     send_remote = body.get("send_remote", True) is not False and bool(resolved_bug_endpoint)
                     report = bug_store.add_report(
                         description=str(body.get("description") or ""),
+                        kind=str(body.get("kind") or "bug"),
                         area=str(body.get("area") or "general"),
                         contact=str(body.get("contact") or ""),
                         context=body.get("context") if isinstance(body.get("context"), dict) else None,
@@ -5035,7 +5259,7 @@ def make_server(
                     raw_mode = body.get("mode")
                     raw_cd = body["confirm_destructive"] if "confirm_destructive" in body else None
                     if (raw_mode is None or not str(raw_mode).strip()) and raw_cd is None:
-                        raise ValueError("Specify `mode` ('copilot'|'readonly') and/or `confirm_destructive` (bool).")
+                        raise ValueError("Specify `mode` ('readonly'|'copilot'|'auto') and/or `confirm_destructive` (bool).")
                     next_state = browser_bridge.set_web_mode(
                         str(raw_mode) if raw_mode is not None else None,
                         confirm_destructive=bool(raw_cd) if raw_cd is not None else None,

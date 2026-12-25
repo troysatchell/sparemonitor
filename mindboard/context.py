@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -41,6 +42,7 @@ from mindboard.docs_engine import (
     _brand_for_workspace,
     _kw_in_text,
     detect_workspace_kind,
+    get_workspace_meta_cached,
     scan_startup_docs,
 )
 from mindboard.paths import get_state_file, is_safe_workspace_root
@@ -109,6 +111,8 @@ USER_UPLOAD_PATH_RE = re.compile(
 )
 _MEDIA_SKIP_SEGMENTS = (
     ".user_uploaded",
+    # Antigravity internal read_file/media cache (e.g. brain/<id>/.tempmediaStorage/media_<hex>.jpg) — blocked as dot-dir by /api/media
+    ".tempmediastorage",
     # Agent screen captures (Peekaboo etc.) land in the OS temp dir — never surface them as chat visuals
     "/var/folders/",
     "peekaboo-",
@@ -420,6 +424,8 @@ def _extract_reply_media_embeds(
         cleaned = unquote(t).split("?", 1)[0].split("#", 1)[0].strip()
         if not cleaned:
             return
+        if any(seg in cleaned.lower() for seg in (".tempmediastorage", ".system_generated", "browser_evidence", "browser_sandbox")):
+            return
         ext = os.path.splitext(cleaned)[1].lower()
         allowed = EMBED_EXT_TUPLE if allow_html else MEDIA_EXT_TUPLE
         if ext not in allowed:
@@ -476,6 +482,8 @@ def _extract_user_uploaded_media(
             t = t[7:]
         cleaned = unquote(t).split("?", 1)[0].split("#", 1)[0].strip()
         if not cleaned:
+            return
+        if any(seg in cleaned.lower() for seg in (".tempmediastorage", ".system_generated")):
             return
         ext = os.path.splitext(cleaned)[1].lower()
         if ext not in MEDIA_EXT_TUPLE:
@@ -2511,6 +2519,25 @@ def discover_recent_chats(
     return sessions
 
 
+def _parse_porcelain_branch_and_dirty(porcelain_out: str) -> tuple[str, list[str]]:
+    """Parse `git status --porcelain -b` output into `(branch, dirty_lines)` from 1 single git call."""
+    branch = ""
+    dirty: list[str] = []
+    for raw_line in porcelain_out.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("## "):
+            hdr = line[3:].strip()
+            if hdr.startswith("HEAD (") or hdr.startswith("No commits yet on "):
+                branch = hdr.replace("No commits yet on ", "").split()[0].strip()
+            else:
+                branch = hdr.split("...", 1)[0].split()[0].strip()
+        elif len(dirty) < 12:
+            dirty.append(line)
+    return branch, dirty
+
+
 def _git_summary(repo_root: Path) -> dict[str, Any]:
     git_dir = repo_root / ".git"
     git_dir_str = str(git_dir)
@@ -2533,25 +2560,36 @@ def _git_summary(repo_root: Path) -> dict[str, Any]:
     touch_mt = round(_repo_touch_mtime(repo_root), 2)
     with _CTX_CACHE_LOCK:
         cached = _GIT_SUMMARY_CACHE.get(root_str)
-    # Reuse cached git summary up to 30s when .git/HEAD, .git/index, AND shallow repo touch mtime are unchanged!
+    # Reuse cached git summary up to 300s (5m) when .git/HEAD, .git/index, AND shallow repo touch mtime are unchanged!
+    # Invalidates in 0ms the instant any file, commit, or staging index in the repo changes.
     if cached is not None and cached[1] == head_mtime and cached[2] == idx_mtime:
         age_s = now - cached[0]
-        if age_s < 3.5 or (cached[3] == touch_mt and age_s < 30.0):
+        if age_s < 3.5 or (cached[3] == touch_mt and age_s < 300.0):
             return cached[4]
 
     out: dict[str, Any] = {"branch": "", "commits": [], "dirty": []}
     try:
-        # Reuse cached branch & commit log even past 3.5s if HEAD & index haven't changed (saves 2 of 3 git subprocesses!)
-        if cached is not None and cached[1] == head_mtime and cached[2] == idx_mtime and (now - cached[0]) < 30.0:
-            out["branch"] = cached[4].get("branch", "")
+        porcelain = subprocess.check_output(
+            ["git", "-C", root_str, "status", "--porcelain", "-b"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+        )
+        parsed_branch, parsed_dirty = _parse_porcelain_branch_and_dirty(porcelain)
+        out["dirty"] = parsed_dirty
+        # Reuse cached commit log when HEAD & index haven't changed (1 subprocess instead of 3!)
+        if cached is not None and cached[1] == head_mtime and cached[2] == idx_mtime and (now - cached[0]) < 300.0:
+            out["branch"] = parsed_branch or cached[4].get("branch", "")
             out["commits"] = list(cached[4].get("commits", []))
         else:
-            out["branch"] = subprocess.check_output(
-                ["git", "-C", root_str, "rev-parse", "--abbrev-ref", "HEAD"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                timeout=1.5,
-            ).strip()
+            out["branch"] = parsed_branch
+            if not out["branch"] or out["branch"] == "HEAD":
+                out["branch"] = subprocess.check_output(
+                    ["git", "-C", root_str, "rev-parse", "--abbrev-ref", "HEAD"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1.5,
+                ).strip()
             log = subprocess.check_output(
                 ["git", "-C", root_str, "log", "-n", "6", "--pretty=format:%h · %s (%cr)"],
                 text=True,
@@ -2559,13 +2597,6 @@ def _git_summary(repo_root: Path) -> dict[str, Any]:
                 timeout=1.5,
             ).strip()
             out["commits"] = [l for l in log.splitlines() if l.strip()]
-        status = subprocess.check_output(
-            ["git", "-C", root_str, "status", "--short"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=1.5,
-        ).strip()
-        out["dirty"] = [l.strip() for l in status.splitlines()[:12] if l.strip()]
     except Exception:
         pass
     with _CTX_CACHE_LOCK:
@@ -3477,6 +3508,63 @@ def _get_repo_media_basename_index(search_root: Path | None, max_depth: int = 4)
     return index
 
 
+_AGY_BRAIN_ROOT_REAL = (Path.home() / ".gemini" / "antigravity" / "brain").resolve()
+
+
+def _is_hidden_unservable_media_path(resolved_path: str, root_str: str, *, from_user: bool = False) -> bool:
+    """Return True when a media path lives in a hidden/dot-directory that /api/media refuses with 403.
+
+    Matches server._is_sensitive_served_file: dot-segments relative to the owning root (or under
+    ~/.gemini/antigravity/brain, e.g. `.tempmediaStorage`, `.system_generated`, `.cache`) are never
+    served by `/api/media` — except explicit user uploads under `<conv_id>/.user_uploaded/<file>`.
+    """
+    low = resolved_path.lower()
+    if "/.tempmediastorage/" in low or low.endswith("/.tempmediastorage"):
+        return True
+    try:
+        rp = Path(resolved_path).resolve()
+    except OSError:
+        return True
+    if rp.name.startswith("."):
+        return True
+    # 1. Check against real ~/.gemini/antigravity/brain root (catches cross-conversation hidden dirs too)
+    try:
+        brain_rel = rp.relative_to(_AGY_BRAIN_ROOT_REAL)
+        parts = brain_rel.parts
+        if parts:
+            if (
+                from_user
+                and len(parts) >= 3
+                and not parts[0].startswith(".")
+                and parts[1] == ".user_uploaded"
+                and not any(seg.startswith(".") for seg in parts[2:])
+            ):
+                return False
+            if any(seg.startswith(".") for seg in parts):
+                return True
+    except ValueError:
+        pass
+    # 2. Check relative to the owning root_str (repo root or conversation folder)
+    if root_str:
+        try:
+            rr = Path(root_str).resolve()
+            rel = rp.relative_to(rr)
+            parts = rel.parts
+            if parts:
+                if (
+                    from_user
+                    and len(parts) >= 2
+                    and parts[0] == ".user_uploaded"
+                    and not any(seg.startswith(".") for seg in parts[1:])
+                ):
+                    return False
+                if any(seg.startswith(".") for seg in parts):
+                    return True
+        except (ValueError, OSError):
+            pass
+    return False
+
+
 def discover_chat_visuals(session: ChatSession, *, max_items: int = 8) -> list[dict[str, Any]]:
     """Discover generated photos, interactive HTML widgets, contact sheets, and uploaded images in this chat.
 
@@ -3605,6 +3693,8 @@ def discover_chat_visuals(session: ChatSession, *, max_items: int = 8) -> list[d
         if require_created_during_session and st.st_mtime < (session_start - 30.0):
             return
         resolved = os.path.realpath(p_str)
+        if _is_hidden_unservable_media_path(resolved, root_str, from_user=from_user):
+            return
         if resolved in seen:
             return
         seen.add(resolved)
@@ -3851,7 +3941,7 @@ def discover_chat_visuals(session: ChatSession, *, max_items: int = 8) -> list[d
         base_f = os.path.basename(low_f)
         if base_f.startswith(("backup-", "backup_", "tmp-", "tmp_", "_")):
             continue
-        if any(skip in low_f for skip in (".user_uploaded", ".system_generated", "browser_evidence", "browser_sandbox", "/scratch/", "/tmp/", "/private/tmp/", "/var/folders/", "peekaboo-")):
+        if any(skip in low_f for skip in _MEDIA_SKIP_SEGMENTS) or "/scratch/" in low_f:
             continue
         p_exp = os.path.expanduser(raw_f)
         if not os.path.isabs(p_exp):
@@ -4693,18 +4783,44 @@ _RECENT_REPOS_CACHE: dict[tuple[tuple[str, ...], float, int], tuple[float, list[
 _RECENT_REPOS_CACHE_TTL = 5.0
 
 
+_REPO_TOUCH_CACHE: dict[str, tuple[float, int, int, int, float]] = {}
+_MULTI_REPO_WARM_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="mb-repo-warm")
+
+
 def _repo_touch_mtime(root_p: Path) -> float:
-    """Return a fast, shallow filesystem touch timestamp for a repo/workspace."""
-    best = 0.0
+    """Return a fast, shallow filesystem touch timestamp for a repo/workspace (1.2s mtime-gated micro-cache)."""
+    root_str = str(root_p)
     try:
-        best = max(best, root_p.stat().st_mtime)
+        root_st = os.stat(root_str)
     except OSError:
         return 0.0
+    head_ns = 0
+    idx_ns = 0
+    try:
+        head_ns = os.stat(f"{root_str}/.git/HEAD").st_mtime_ns
+    except OSError:
+        pass
+    try:
+        idx_ns = os.stat(f"{root_str}/.git/index").st_mtime_ns
+    except OSError:
+        pass
+    now_m = time.monotonic()
+    with _CTX_CACHE_LOCK:
+        hit = _REPO_TOUCH_CACHE.get(root_str)
+    if (
+        hit is not None
+        and (now_m - hit[0]) < 1.2
+        and hit[1] == root_st.st_mtime_ns
+        and hit[2] == head_ns
+        and hit[3] == idx_ns
+    ):
+        return hit[4]
+
+    best = root_st.st_mtime
     for git_rel in (".git/index", ".git/logs/HEAD", ".git/HEAD"):
         gp = root_p / git_rel
         try:
-            if gp.exists():
-                best = max(best, gp.stat().st_mtime)
+            best = max(best, gp.stat().st_mtime)
         except OSError:
             pass
     try:
@@ -4726,6 +4842,10 @@ def _repo_touch_mtime(root_p: Path) -> float:
                 best = max(best, sp.stat().st_mtime)
         except OSError:
             pass
+    with _CTX_CACHE_LOCK:
+        if len(_REPO_TOUCH_CACHE) > 64:
+            _REPO_TOUCH_CACHE.clear()
+        _REPO_TOUCH_CACHE[root_str] = (now_m, root_st.st_mtime_ns, head_ns, idx_ns, best)
     return best
 
 
@@ -4890,11 +5010,25 @@ def build_universe_board(
     allowed_roots: list[str] = [str(p) for p in unique_roots]
     cluster_meta: list[dict[str, Any]] = []
 
+    # Pre-warm multi-repo docs & git summaries in parallel when >=2 repos need cold/expired IO!
+    if len(unique_roots) >= 2:
+        def _warm_one_repo(rp: Path) -> None:
+            try:
+                get_workspace_meta_cached(rp)
+                scan_startup_docs(rp, max_docs=8)
+                _git_summary(rp)
+            except Exception:
+                pass
+
+        with _CTX_CACHE_LOCK:
+            need_parallel = any(str(rp) not in _GIT_SUMMARY_CACHE for rp in unique_roots)
+        if need_parallel:
+            list(_MULTI_REPO_WARM_POOL.map(_warm_one_repo, unique_roots))
+
     # Map every known workspace Path -> (cluster_id, hub_id, brand, repo_kind) BEFORE placing chats!
     repo_lookup: dict[Path, tuple[str, str, str, str]] = {}
     for r_idx, root in enumerate(unique_roots):
-        brand = _brand_for_workspace(root)
-        repo_kind = detect_workspace_kind(root)
+        brand, repo_kind = get_workspace_meta_cached(root)
         slug = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", brand.lower())).strip("-") or f"repo-{r_idx}"
         repo_lookup[root] = (f"proj-{slug}", f"repo-{slug}", brand, repo_kind)
 
@@ -6387,8 +6521,8 @@ def build_overnight_briefing(
         if td.get("done"):
             _add_shipped(td["title"], td.get("project") or "", "To-do done", td.get("bubble_id") or "", now_ts, "todo")
 
-    day_window_ts = now_ts - 18 * 3600
-    for c in chats[:6]:
+    day_window_ts = now_ts - 24 * 3600
+    for c in merged_chats[:8]:
         cmtime = float(c.get("mtime") or 0.0)
         if cmtime < day_window_ts:
             continue
@@ -6434,15 +6568,17 @@ def build_overnight_briefing(
                     pass
 
     # Build concise AI executive recap of where the founder left off (never churn while agents are actively streaming!)
+    # Include both live (<60m) and overnight/recent (1h-24h) threads so the morning review works right after waking up!
     ai_recap: dict[str, Any] | None = None
     active_open_decisions = [d for d in open_decisions if not d.get("done")]
+    recap_threads = (unfinished_threads + expired_threads)[:6]
     any_working_thread = any(bool(t.get("is_working")) for t in unfinished_threads)
-    if enable_ai and unfinished_threads:
-        fp_parts = [f"{t['bubble_id']}:{int(t.get('turns') or 0)}:{t['title']}" for t in unfinished_threads[:4]]
+    if enable_ai and recap_threads:
+        fp_parts = [f"{t['bubble_id']}:{int(t.get('turns') or 0)}:{t['title']}" for t in recap_threads[:4]]
         fp_parts.extend(f"d:{d['text'][:40]}" for d in active_open_decisions[:4])
-        ctx_lines = ["RECENT THREADS:"]
-        for t in unfinished_threads[:4]:
-            ctx_lines.append(f"- [{t['project']}] {t['title']}: {t['summary']}")
+        ctx_lines = ["RECENT & OVERNIGHT THREADS:"]
+        for t in recap_threads[:4]:
+            ctx_lines.append(f"- [{t['project']}] {t['title']} ({t['age']}): {t['summary']}")
             if t["decision"]:
                 ctx_lines.append(f"  OPEN DECISION: {t['decision']}")
         if handoff_notes:
@@ -6458,7 +6594,7 @@ def build_overnight_briefing(
             trigger_async=trigger_ai_async and not any_working_thread,
         )
 
-    top_thread = unfinished_threads[0] if unfinished_threads else None
+    top_thread = recap_threads[0] if recap_threads else None
     fallback_where = (
         f"You were last working on \"{top_thread['title']}\" ({top_thread['age']}). {top_thread['summary']}"
         if top_thread

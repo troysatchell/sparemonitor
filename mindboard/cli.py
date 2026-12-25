@@ -191,6 +191,29 @@ def _cmd_browser(args: argparse.Namespace) -> int:
             with opener.open(req, timeout=max(2.0, float(timeout))) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                import time
+
+                fresh_tok = _read_server_token()
+                if not fresh_tok or fresh_tok == token:
+                    time.sleep(0.25)
+                    fresh_tok = _read_server_token()
+                if fresh_tok and fresh_tok != token:
+                    retry_hdrs = dict(headers)
+                    retry_hdrs["X-SpareMonitor-Token"] = fresh_tok
+                    retry_req = urllib.request.Request(
+                        f"{base}{path}",
+                        data=data,
+                        headers=retry_hdrs,
+                        method="POST" if data is not None else "GET",
+                    )
+                    try:
+                        with opener.open(retry_req, timeout=max(2.0, float(timeout))) as resp2:
+                            return resp2.status, json.loads(resp2.read().decode("utf-8", errors="replace"))
+                    except urllib.error.HTTPError as exc2:
+                        exc = exc2
+                    except Exception:
+                        pass
             try:
                 body = json.loads(exc.read().decode("utf-8", errors="replace"))
             except Exception:
@@ -203,7 +226,7 @@ def _cmd_browser(args: argparse.Namespace) -> int:
         code, res = _call(f"/api/browser/status?channel={channel}")
     elif action == "mode":
         if not args.target:
-            print(json.dumps({"ok": False, "error": "Specify mode: readonly or copilot"}))
+            print(json.dumps({"ok": False, "error": "Specify mode: readonly, copilot, or auto"}))
             return 1
         code, res = _call("/api/browser/mode", {"mode": args.target})
     elif action == "pin":
@@ -215,6 +238,8 @@ def _cmd_browser(args: argparse.Namespace) -> int:
         payload: dict = {"channel": channel, "action": "open", "url": args.target, "workspace_root": os.getcwd()}
         if args.same_tab:
             payload["same_tab"] = True
+        if getattr(args, "profile", ""):
+            payload["profile"] = str(args.profile).strip()
         code, res = _call("/api/browser/act", payload, timeout=98.0)
     elif action == "navigate":
         if not args.target:
@@ -225,13 +250,24 @@ def _cmd_browser(args: argparse.Namespace) -> int:
         payload = {"channel": channel, "action": "new_tab", "workspace_root": os.getcwd()}
         if args.target:
             payload["url"] = args.target
+        if getattr(args, "profile", ""):
+            payload["profile"] = str(args.profile).strip()
         code, res = _call("/api/browser/act", payload)
     elif action == "tabs":
         code, res = _call("/api/browser/act", {"channel": channel, "action": "tabs"})
         if res.get("ok") and not args.json_out:
             for t in res.get("tabs") or []:
                 mark = "*" if t.get("active") else " "
-                print(f"{mark} {t.get('id',''):8s}  {t.get('title','')[:42]:42s}  {t.get('url','')}")
+                pname = str(t.get("profile_name") or "").strip()
+                ptag = f"[{pname}] " if pname and str(t.get("profile_id") or "default") != "default" else ""
+                print(f"{mark} {t.get('id',''):8s}  {(ptag + str(t.get('title','')))[:44]:44s}  {t.get('url','')}")
+            return 0
+    elif action == "profiles":
+        code, res = _call("/api/browser/act", {"channel": channel, "action": "profiles"})
+        if res.get("ok") and not args.json_out:
+            for p in res.get("profiles") or []:
+                mark = "*" if p.get("id") == res.get("active_profile_id") else " "
+                print(f"{mark} {str(p.get('id','')):16s}  {str(p.get('name','')):18s}  {str(p.get('sync_summary') or '')}")
             return 0
     elif action in ("switch-tab", "switch_tab"):
         if not args.target:
@@ -429,6 +465,88 @@ def _cmd_open(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_pulse(args: argparse.Namespace) -> int:
+    token = (os.environ.get("SPAREMONITOR_PULSE_TOKEN") or "").strip()
+    if not token:
+        tok_file = Path.home() / ".mindboard" / ".pulse-token"
+        if tok_file.is_file():
+            token = tok_file.read_text(encoding="utf-8", errors="replace").strip()
+    if not token:
+        print("Missing PULSE_ADMIN_TOKEN (~/.mindboard/.pulse-token or SPAREMONITOR_PULSE_TOKEN).", file=sys.stderr)
+        return 1
+
+    base = (args.url or "https://sparemonitor.com").rstrip("/")
+    if args.open_web:
+        dash_url = f"{base}/pulse#token={token}"
+        print(f"Founder Pulse dashboard: {base}/pulse")
+        try:
+            b_args = argparse.Namespace(
+                action="open",
+                target=dash_url,
+                value="",
+                timeout=120,
+                channel="web",
+                submit=False,
+                same_tab=False,
+                profile="",
+                limit=90,
+                board="",
+                port=args.port,
+                json_out=False,
+            )
+            return _cmd_browser(b_args)
+        except Exception:
+            return 0
+
+    req = urllib.request.Request(
+        f"{base}/api/pulse?days={int(args.days)}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "User-Agent": "SpareMonitor-CLI",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        print(f"Pulse request failed: HTTP {exc.code}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Could not reach {base}/api/pulse: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json_out:
+        print(json.dumps(data, indent=2))
+        return 0
+
+    gh = data.get("github") or {}
+    dl = data.get("downloads") or {}
+    act = data.get("active") or {}
+    fb = data.get("feedback") or {}
+    print(f"SpareMonitor Pulse ({data.get('today', '')})")
+    print(f"  Downloads : {gh.get('total_dmg_downloads', 0)} GitHub total  |  today: {dl.get('today', 0)}  7d: {dl.get('last_7d', 0)}  30d: {dl.get('last_30d', 0)}")
+    print(f"  Active    : DAU {act.get('dau', 0)}  |  WAU {act.get('wau', 0)}  |  MAU {act.get('mau', 0)}  |  All-time Macs: {act.get('all_time_unique_macs', 0)}")
+    print(f"  GitHub    : {gh.get('stars', 0)} stars  |  {gh.get('forks', 0)} forks  |  {gh.get('open_issues', 0)} open issues")
+    print(f"  Feedback  : {fb.get('open', 0)} open / {fb.get('total', 0)} total  (ideas: {fb.get('ideas', 0)}, love: {fb.get('love', 0)}, bugs: {fb.get('bugs', 0)})")
+    versions = act.get("versions_7d") or []
+    if versions:
+        v_str = ", ".join(f"v{r.get('app_version')}: {r.get('macs')}" for r in versions[:6])
+        print(f"  Versions  : {v_str}")
+    refs = dl.get("referrers") or []
+    if refs:
+        r_str = ", ".join(f"{r.get('referrer')} ({r.get('count')})" for r in refs[:5])
+        print(f"  Referrers : {r_str}")
+    open_items = [it for it in (fb.get("items") or []) if it.get("status") != "done"][:5]
+    if open_items:
+        print("\nLatest Open Feedback:")
+        for it in open_items:
+            who = f" ({it['contact']})" if it.get("contact") else ""
+            snippet = " ".join(str(it.get("description") or "").split())[:110]
+            print(f"  - [{it.get('kind', 'bug')}/{it.get('area', 'general')} v{it.get('app_version', '?')}]{who}: {snippet}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="sparemonitor",
@@ -495,6 +613,7 @@ def main(argv: list[str] | None = None) -> int:
             "new-tab",
             "new_tab",
             "tabs",
+            "profiles",
             "switch-tab",
             "switch_tab",
             "close-tab",
@@ -533,6 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     p_br.add_argument("--channel", "-c", default="web", choices=["web", "dev", "browser"], help="Legacy channel alias (all target the unified browser)")
     p_br.add_argument("--submit", action="store_true", help="Submit / press Enter after filling input")
     p_br.add_argument("--same-tab", dest="same_tab", action="store_true", help="For `open`, navigate the active tab instead of opening/reusing a tab")
+    p_br.add_argument("--profile", default="", help="Optional isolated browser profile container ID or name for `open` / `new-tab`")
     p_br.add_argument("--limit", type=int, default=90, help="Max interactive elements in snapshot")
     p_br.add_argument("--board", default="", help="Target board id for `pin`")
     p_br.add_argument("--port", type=int, default=DEFAULT_PORT, help="SpareMonitor server port (default 8844)")
@@ -554,6 +674,14 @@ def main(argv: list[str] | None = None) -> int:
     p_conn.add_argument("--dry-run", dest="dry_run", action="store_true", help="Preview changes without modifying files")
     p_conn.add_argument("--uninstall", action="store_true", help="Remove SpareMonitor CLI shim, MCP entries, rules, and hooks")
     p_conn.set_defaults(func=_cmd_connect_agents)
+
+    p_pulse = sub.add_parser("pulse", help="View live SpareMonitor downloads, DAU/WAU/MAU, versions, and user feedback")
+    p_pulse.add_argument("--days", type=int, default=30, help="Lookback window in days (default 30)")
+    p_pulse.add_argument("--url", default="https://sparemonitor.com", help="Pulse base URL (default https://sparemonitor.com)")
+    p_pulse.add_argument("--open", dest="open_web", action="store_true", help="Open the private Founder Pulse dashboard in SpareMonitor browser")
+    p_pulse.add_argument("--port", type=int, default=DEFAULT_PORT, help="SpareMonitor server port (default 8844)")
+    p_pulse.add_argument("--json", dest="json_out", action="store_true", help="Output raw JSON")
+    p_pulse.set_defaults(func=_cmd_pulse)
 
     args = ap.parse_args(argv)
     if not hasattr(args, "func"):

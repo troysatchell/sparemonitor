@@ -868,13 +868,20 @@ class TestSecurityGatesUnits(unittest.TestCase):
                 if bp.is_file() and personal_path_re.search(bp.read_text(encoding="utf-8", errors="replace")):
                     self.fail(f"Tracked board file contains personal path: {rel}")
 
-        # 3. macos/make_icon.py defaults to monochrome (#DF2B20 not in ICON_SVG_LIGHT / ICON_SVG_DARK)
+        # 3. macos/make_icon.py defaults to monochrome (#DF2B20 not in ICON_SVG_LIGHT / ICON_SVG_DARK / ICON_SVG_STATUS_BAR)
         spec = importlib.util.spec_from_file_location("sm_make_icon", REPO_ROOT / "macos" / "make_icon.py")
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertNotIn("#DF2B20", mod.ICON_SVG_LIGHT)
         self.assertNotIn("#DF2B20", mod.ICON_SVG_DARK)
+        self.assertNotIn("#DF2B20", mod.ICON_SVG_STATUS_BAR)
+        self.assertIn('fill="#000000"', mod.ICON_SVG_STATUS_BAR)
+
+        # 4. macOS menu bar item renders SpareMonitor logo template instead of dot hexagon SF Symbol
+        swift_src = (REPO_ROOT / "macos" / "MindboardApp.swift").read_text(encoding="utf-8")
+        self.assertIn("StatusBarIconTemplate", swift_src)
+        self.assertNotIn("circle.hexagongrid.fill", swift_src)
 
     def test_custom_endpoint_ssrf_guard_and_env_key_isolation(self) -> None:
         self.assertFalse(is_allowed_custom_endpoint_url("http://169.254.169.254/latest/meta-data/"))

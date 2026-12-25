@@ -1140,7 +1140,7 @@ def test_mcp_all_tools_annotations_dispatch_and_csrf_loopback_guard() -> None:
     stub = _StubBridgeClient()
     tool_calls: list[tuple[str, dict[str, Any]]] = [
         ("sparemonitor_browser_status", {}),
-        ("sparemonitor_browser_open", {"url": "http://127.0.0.1:3000"}),
+        ("sparemonitor_browser_open", {"url": "http://127.0.0.1:3000", "profile": "default"}),
         ("sparemonitor_browser_tabs", {"action": "list"}),
         ("sparemonitor_browser_read", {"max_chars": 2000}),
         ("sparemonitor_browser_snapshot", {"limit": 40, "offset": 0}),
@@ -1158,6 +1158,9 @@ def test_mcp_all_tools_annotations_dispatch_and_csrf_loopback_guard() -> None:
         ("sparemonitor_browser_pin", {"title": "Docs"}),
         ("sparemonitor_browser_await_human", {"reason": "Tap check", "gate": "captcha_or_challenge", "timeout_seconds": 15}),
         ("sparemonitor_finder_reveal", {"path": "README.md"}),
+        ("sparemonitor_automation_propose", {"title": "Test draft", "body": "Body text", "target": "@demo"}),
+        ("sparemonitor_automation_status", {"automation_id": "auto-demo", "status": "ok", "summary": "Ready"}),
+        ("sparemonitor_automation_list", {"status": "pending"}),
     ]
     declared_names = {t["name"] for t in TOOLS}
     tested_names = {name for name, _ in tool_calls}

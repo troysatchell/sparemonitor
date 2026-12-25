@@ -195,6 +195,104 @@ assert.notStrictEqual(visualSigFor(b1), visualSigFor(b2));
         # 4. Cross-board universe patches update matching chat nodes on non-universe boards (e.g. live)
         self.assertIn("patch.board_id === 'universe' && b.category === 'chat' && b.chat_digest && nodes.has(b.id)", src)
 
+    def test_tempmedia_storage_and_hidden_dotdir_media_excluded_from_chat_visuals(self) -> None:
+        """Antigravity .tempmediaStorage read_file copies and repo dot-directories (403 in /api/media)
+        must never appear as broken blank media slots, while real deliverables and .user_uploaded stay visible."""
+        # 1. Transcript-line extractor drops Antigravity .tempmediaStorage paths while keeping real repo media
+        seen_m: set[str] = set()
+        touched_m: list[str] = []
+        _extract_media_mentions(
+            '{"media":[{"uri":"/Users/dev/.gemini/antigravity/brain/conv-1/.tempmediaStorage/media_e3b651d6c2fbce3ce5db928ca10c9633.jpg"}]} '
+            'Rendered /Users/dev/repos/demo-social/social/cards/mac_ram_teardown.png',
+            seen_m,
+            touched_m,
+        )
+        self.assertEqual(touched_m, ["/Users/dev/repos/demo-social/social/cards/mac_ram_teardown.png"])
+
+        # 2. End-to-end discover_chat_visuals rejects .tempmediaStorage and repo dot-dirs even if injected into touched_media/reply_media
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repos" / "demo-social"
+            cards_dir = repo / "social" / "cards"
+            hidden_repo_dir = repo / ".playwright-mcp"
+            cards_dir.mkdir(parents=True)
+            hidden_repo_dir.mkdir(parents=True)
+
+            conv_dir = root / "brain" / "conv-tempmedia-test"
+            logs_dir = conv_dir / ".system_generated" / "logs"
+            temp_media_dir = conv_dir / ".tempmediaStorage"
+            uploads_dir = conv_dir / ".user_uploaded"
+            logs_dir.mkdir(parents=True)
+            temp_media_dir.mkdir(parents=True)
+            uploads_dir.mkdir(parents=True)
+
+            now = time.time()
+            real_card = cards_dir / "mac_ram_teardown.png"
+            real_card.write_bytes(b"\x89PNG\r\n\x1a\n" + b"r" * 12_000)
+            os.utime(real_card, (now - 30, now - 30))
+
+            temp_jpg = temp_media_dir / "media_e3b651d6c2fbce3ce5db928ca10c9633.jpg"
+            temp_jpg.write_bytes(b"\xff\xd8\xff\xe0" + b"t" * 12_000)
+            os.utime(temp_jpg, (now - 5, now - 5))
+
+            temp_png = temp_media_dir / "media_35bbc788f972162212955facf3f94278.png"
+            temp_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"p" * 12_000)
+            os.utime(temp_png, (now - 10, now - 10))
+
+            hidden_shot = hidden_repo_dir / "trace_shot.png"
+            hidden_shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"h" * 12_000)
+            os.utime(hidden_shot, (now - 15, now - 15))
+
+            user_upload = uploads_dir / "media_user_shot.png"
+            user_upload.write_bytes(b"\x89PNG\r\n\x1a\n" + b"u" * 10_000)
+            os.utime(user_upload, (now - 40, now - 40))
+
+            transcript = logs_dir / "transcript.jsonl"
+            lines = [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "created_at": "2026-12-25T15:25:00Z",
+                    "content": f"<USER_REQUEST>generate social cards in {repo}</USER_REQUEST>",
+                    "media": [{"mime_type": "image/png", "uri": str(user_upload)}],
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-12-25T15:28:18Z",
+                    "content": "Showing binary file of type image/png (MediaResolution=medium)",
+                    "media": [{"mime_type": "image/png", "uri": str(temp_png)}],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "created_at": "2026-12-25T15:33:24Z",
+                    "content": f"Generated ![card](file://{real_card}) and debugged ![hidden](file://{hidden_shot}) and ![temp](file://{temp_jpg})",
+                },
+            ]
+            transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+
+            sess = _parse_antigravity_transcript(transcript)
+            self.assertIsNotNone(sess)
+            sess.repo_root = str(repo)
+            sess.created_at = now - 600.0
+            sess.mtime = now
+            sess.transcript_mtime = now
+            # Also verify defense-in-depth inside discover_chat_visuals._add_entry even if touched_media held them
+            sess.touched_media.extend([str(temp_jpg), str(temp_png), "social/cards/mac_ram_teardown.png", ".playwright-mcp/trace_shot.png"])
+
+            vis = discover_chat_visuals(sess, max_items=8)
+            names = [v["name"] for v in vis]
+            self.assertIn("mac_ram_teardown.png", names)
+            self.assertIn("media_user_shot.png", names)
+            self.assertNotIn("media_e3b651d6c2fbce3ce5db928ca10c9633.jpg", names)
+            self.assertNotIn("media_35bbc788f972162212955facf3f94278.png", names)
+            self.assertNotIn("trace_shot.png", names)
+
 
 if __name__ == "__main__":
     unittest.main()

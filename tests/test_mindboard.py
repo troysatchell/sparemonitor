@@ -1009,6 +1009,32 @@ class TestMindboardServer(unittest.TestCase):
         self.assertFalse(ok_pay)
         self.assertEqual((pay_denial or {}).get("gate"), "payment_field")
 
+        # 3b. Switching `web` to `auto` disables confirm_destructive while keeping CAPTCHA & payment field guardrails locked
+        st_auto = bridge.set_web_mode("auto")
+        self.assertEqual(st_auto["mode"], "auto")
+        self.assertFalse(st_auto["confirm_destructive"])
+        ok_cap_auto, cap_auto_denial = bridge.check_permission("web", "click", {"text": "Verify you are human Cloudflare Turnstile"})
+        self.assertFalse(ok_cap_auto)
+        self.assertEqual((cap_auto_denial or {}).get("status"), "yield_to_human")
+        ok_pay_auto, pay_auto_denial = bridge.check_permission("web", "fill", {"selector": "input[name='cc-number']"})
+        self.assertFalse(ok_pay_auto)
+        self.assertEqual((pay_auto_denial or {}).get("gate"), "payment_field")
+
+        # Toggling confirm_destructive couples cleanly with copilot <-> auto without unlocking readonly
+        st_back_co = bridge.set_web_mode(None, confirm_destructive=True)
+        self.assertEqual(st_back_co["mode"], "copilot")
+        self.assertTrue(st_back_co["confirm_destructive"])
+        st_to_auto = bridge.set_web_mode(None, confirm_destructive=False)
+        self.assertEqual(st_to_auto["mode"], "auto")
+        self.assertFalse(st_to_auto["confirm_destructive"])
+        st_ro_safe = bridge.set_web_mode("readonly")
+        self.assertEqual(st_ro_safe["mode"], "readonly")
+        self.assertTrue(st_ro_safe["confirm_destructive"])
+        st_ro_cd = bridge.set_web_mode(None, confirm_destructive=False)
+        self.assertEqual(st_ro_cd["mode"], "readonly")
+        self.assertFalse(st_ro_cd["confirm_destructive"])
+        bridge.set_web_mode("copilot")
+
         # 4. Sub-15ms event-driven RPC round-trip (execute_command <-> complete_command)
         def fake_broadcast(event: str, payload: dict) -> None:
             self.assertEqual(event, "browser_cmd")
@@ -2036,6 +2062,8 @@ class TestNextPromptPicksEnvironmentGuard(unittest.TestCase):
             ".web-drag-grip",
             ".web-browser-popout.phone-mode",
             ".web-agent-pill.copilot",
+            ".web-agent-pill.auto",
+            ".web-agent-seg-btn",
         ):
             self.assertIn(marker, css)
         for marker in (
@@ -2066,7 +2094,7 @@ class TestNextPromptPicksEnvironmentGuard(unittest.TestCase):
             "case \"importChromeCookies\":",
             "case \"autoSyncChromeCookies\":",
             "top_frame_site_key = ''",
-            "func reloadExternalTabs()",
+            "func reloadExternalTabs(",
             "private func newTabHTML(",
             "t.webView.isHidden = !isTarget",
             "runJavaScriptAlertPanelWithMessage",
@@ -2075,7 +2103,8 @@ class TestNextPromptPicksEnvironmentGuard(unittest.TestCase):
             "case \"focusOmnibox\":",
             "CCKeyDerivationPBKDF",
             "CC_SHA256",
-            "WKWebsiteDataStore.default().httpCookieStore",
+            "targetStore.httpCookieStore",
+            "WKWebsiteDataStore(forIdentifier:",
         ):
             self.assertIn(marker, swift)
 
@@ -4762,7 +4791,10 @@ eval(code);
             'class="web-chrome-person-ico"',
             'id="web-agent-mode-full"',
             'id="web-agent-mode-short"',
+            'id="web-agent-seg"',
+            'data-web-agent-mode="auto"',
             'id="chk-web-copilot"',
+            'id="chk-web-confirm-destructive"',
         ):
             self.assertIn(marker, html)
         self.assertNotIn('id="web-chrome-btn-acct"', html)

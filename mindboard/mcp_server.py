@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -85,6 +86,7 @@ TOOLS: list[dict[str, Any]] = [
                 "url": {"type": "string", "description": "URL, localhost shortcut, or local HTML file path (e.g. 'site/index.html', 'http://127.0.0.1:3000', ':5173', 'https://example.com')."},
                 "new_tab": {"type": "boolean", "description": "Force opening in a fresh tab even if a matching tab exists."},
                 "same_tab": {"type": "boolean", "description": "Navigate the currently active tab instead of opening a new tab."},
+                "profile": {"type": "string", "description": "Optional isolated browser profile container ID or name (e.g. 'default', 'work', 'brand') so the tab uses its own cookie jar."},
             },
             "required": ["url"],
             "additionalProperties": False,
@@ -403,6 +405,87 @@ TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "sparemonitor_automation_propose",
+        "description": (
+            "Push or update a rich visual approval card inside SpareMonitor's Screen 2 Automations drawer "
+            "(post text, optional self-reply, playable local MP4/PNG media, on-screen + spoken VO scripts, "
+            "and pre-flight check status) so the user can review and click Approve (Post now or Schedule), Tweak, or Skip."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Stable item ID (upserts in place when reused)."},
+                "title": {"type": "string", "description": "Short human title for the approval card."},
+                "kind": {"type": "string", "description": "Card type: 'x_post', 'reddit_post', 'reddit_reply', 'video_review', 'release', or 'generic'."},
+                "channel": {"type": "string", "description": "Target channel: 'x', 'reddit', 'github', or 'generic'."},
+                "account": {"type": "string", "description": "Target handle or account (e.g. '@sparemonitor')."},
+                "subreddit": {"type": "string", "description": "Optional subreddit name without 'r/'."},
+                "flair": {"type": "string", "description": "Optional subreddit flair."},
+                "campaign": {"type": "string", "description": "Optional attribution campaign slug."},
+                "format": {"type": "string", "description": "Optional format hint (e.g. 'root_plus_reply', 'quote_tweet', 'standalone_deep_dive')."},
+                "target_url": {"type": "string", "description": "Target compose or thread URL."},
+                "rules_url": {"type": "string", "description": "Optional community rules URL to verify before posting."},
+                "subject": {"type": "string", "description": "Optional title/subject (e.g. Reddit post title)."},
+                "body": {"type": "string", "description": "Primary post or comment text."},
+                "reply": {"type": "string", "description": "Optional self-reply text (e.g. tracking link reply)."},
+                "media_path": {"type": "string", "description": "Optional absolute path to a local MP4 video or PNG/JPG image for inline playback."},
+                "voice_mode": {"type": "string", "enum": ["off", "vo"], "description": "Audio mode for attached video ('off' by default)."},
+                "script_on_screen": {"type": "string", "description": "Optional beat-by-beat on-screen caption script."},
+                "script_vo": {"type": "string", "description": "Optional spoken narration script so the user can record or generate VO anytime."},
+                "notes": {"type": "string", "description": "Short note or checklist hint shown under the preview."},
+                "source_agent": {"type": "string", "description": "Identifier of the automation or agent proposing this card."},
+                "lint": {
+                    "type": "object",
+                    "description": "Pre-flight check result: {ok: bool, errors: string[], warnings: string[]}.",
+                },
+                "force": {"type": "boolean", "description": "Overwrite even if already scheduled or published."},
+            },
+            "required": ["id", "title", "body"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "sparemonitor_automation_status",
+        "description": (
+            "Report a live background automation job heartbeat ('running', 'idle', 'done', or 'error') into "
+            "SpareMonitor's Screen 2 Automations drawer so the user can see active work in real time."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Stable automation job ID."},
+                "name": {"type": "string", "description": "Human-readable automation name."},
+                "status": {"type": "string", "enum": ["running", "idle", "done", "error"]},
+                "step": {"type": "string", "description": "Current live step (e.g. 'Rendering 1080p60 clip')."},
+                "summary": {"type": "string", "description": "Short 1-line outcome summary."},
+                "schedule_label": {"type": "string", "description": "Human cadence label (e.g. 'Weekdays 9:30 AM ET')."},
+                "next_run_hint": {"type": "string", "description": "Optional next run timestamp or hint."},
+            },
+            "required": ["id", "name", "status"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "sparemonitor_automation_list",
+        "description": (
+            "Read current SpareMonitor Automations queue items (pending approvals, user tweak requests, "
+            "scheduled items, published posts) and background job heartbeats."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "description": "Optional status filter: 'pending_approval', 'tweak_requested', 'scheduled', 'running', 'published', 'skipped', or 'failed'.",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -489,6 +572,9 @@ class SpareMonitorBridgeClient:
             if exc.code == 401:
                 # Server may have restarted and rotated server.token; retry once reading server.token directly from disk
                 fresh_tok = read_token_file()
+                if not fresh_tok or fresh_tok == token:
+                    time.sleep(0.25)
+                    fresh_tok = read_token_file()
                 if fresh_tok and fresh_tok != token:
                     self._verified_port = None
                     self._ensure_verified_base()
@@ -568,6 +654,8 @@ def dispatch_tool(name: str, args: dict[str, Any] | None, client: SpareMonitorBr
             payload["workspace_root"] = os.getcwd()
         if a.get("same_tab"):
             payload["same_tab"] = True
+        if a.get("profile"):
+            payload["profile"] = str(a["profile"]).strip()
         _, res = _call_bridge(client, "/api/browser/act", payload, timeout=98.0)
         return res
 
@@ -749,6 +837,20 @@ def dispatch_tool(name: str, args: dict[str, Any] | None, client: SpareMonitorBr
         if a.get("root"):
             payload["root"] = str(a["root"])
         _, res = client.call("/api/reveal-file", payload)
+        return res
+
+    if name == "sparemonitor_automation_propose":
+        _, res = client.call("/api/automations/propose", dict(a))
+        return res
+
+    if name == "sparemonitor_automation_status":
+        _, res = client.call("/api/automations/heartbeat", dict(a))
+        return res
+
+    if name == "sparemonitor_automation_list":
+        st = str(a.get("status") or "").strip().lower()
+        q = f"?status={urllib.parse.quote(st)}" if st else ""
+        _, res = client.call(f"/api/automations{q}")
         return res
 
     return {"ok": False, "error": f"Unknown tool: {name}"}

@@ -1,5 +1,5 @@
-"""Regression tests ensuring the 'Nothing to look at right now' empty pane stays calm
-when a user sends a prompt in the IDE/agent editor until a reply is genuinely ready."""
+"""Regression tests ensuring the 'seems quiet...' empty pane stays calm while agents are still
+working, and immediately opens any thread ready for the user even while its results/summary are still loading."""
 from __future__ import annotations
 
 import shutil
@@ -15,10 +15,11 @@ class TestEmptyStateSpotlightGuard(unittest.TestCase):
     def test_app_js_wires_empty_pane_guards_across_spotlight_and_pending_sync(self) -> None:
         src = APP_JS.read_text(encoding="utf-8")
         self.assertIn("function isDrawerEmptyStateOpen()", src)
+        self.assertIn("function isEmptyStateAutoOpenBlocked()", src)
         self.assertIn("const emptyPaneOpen = isDrawerEmptyStateOpen();", src)
         self.assertIn("const pendingEmptyPane = isDrawerEmptyStateOpen();", src)
-        self.assertIn("&& (curLoadingSummary || emptyPaneOpen)", src)
-        self.assertIn("&& (pendingCurLoading || pendingEmptyPane)", src)
+        self.assertIn("&& curLoadingSummary\n          && incomingLoadingSummary", src)
+        self.assertIn("&& pendingCurLoading\n        && pendingIncomingLoading", src)
         self.assertIn("(curLoadingSummary || isEmptyPane)", src)
 
     def test_empty_pane_stays_open_while_working_or_loading_and_opens_when_ready_in_node(self) -> None:
@@ -248,8 +249,9 @@ fireSpotlight({
 assert.strictEqual(selectedId, null, 'User-uploaded prompt image must not hijack empty state');
 assert.strictEqual(isDrawerEmptyStateOpen(), true, 'Must stay on All caught up when user attaches an image in Antigravity');
 
-// 3. Agent finishes writing its reply in the IDE, but summary ("What Just Changed") is STILL LOADING
-nodes.get('chat-ide').data = makeChat('chat-ide', 'IDE Prompt Chat', { working: false, ready: false, synthesizing: true, mtime: nowSec + 5 });
+// 3. Agent finishes writing its reply in the IDE, and summary ("What Just Changed") is STILL LOADING:
+// Because the user is on the "seems quiet..." screen with nothing else to look at, it MUST auto-open immediately!
+nodes.get('chat-ide').data = makeChat('chat-ide', 'IDE Prompt Chat', { working: false, ready: false, synthesizing: true, outcome: 'Done.', mtime: nowSec + 5 });
 fireSpotlight({
   bubble_id: 'chat-ide',
   title: 'IDE Prompt Chat',
@@ -263,18 +265,47 @@ fireSpotlight({
   summary_loading: true,
   summary_ready: false,
 });
-assert.strictEqual(selectedId, null, 'Summary-loading chat must NOT switch away from empty state');
-assert.strictEqual(isDrawerEmptyStateOpen(), true, 'Must remain on empty state while summary is loading');
-assert.strictEqual(pendingLoadingSpotlights.has('chat-ide'), true, 'Must track loading chat in pendingLoadingSpotlights');
+assert.strictEqual(selectedId, 'chat-ide', 'Finished chat with loading results MUST immediately open from seems quiet screen');
+assert.strictEqual(isDrawerEmptyStateOpen(), false, 'Must leave empty state immediately once a thread is ready for the user');
+assert.strictEqual(pendingLoadingSpotlights.has('chat-ide'), false, 'Opened loading chat should not stay in pendingLoadingSpotlights');
 
-// 4. An untracked skipped thread finishing in the background must NOT hijack the empty pane
+// 3b. While viewing that first loading chat, a SECOND chat also starts loading -> MUST stay on first loading chat & race in background!
+nodes.set('chat-second-load', { data: makeChat('chat-second-load', 'Second Loading Chat', { working: false, ready: false, synthesizing: true, mtime: nowSec + 5.5 }) });
+fireSpotlight({
+  bubble_id: 'chat-second-load',
+  title: 'Second Loading Chat',
+  turn: 2,
+  mtime: nowSec + 5.5,
+  is_user_prompt: false,
+  is_working: false,
+  finished_working: true,
+  needs_user_input: false,
+  is_new_visual: false,
+  summary_loading: true,
+  summary_ready: false,
+});
+assert.strictEqual(selectedId, 'chat-ide', 'Second loading chat must NOT flicker away from already-open loading chat');
+assert.strictEqual(pendingLoadingSpotlights.has('chat-second-load'), true, 'Second loading chat must race in pendingLoadingSpotlights');
+
+// 3c. Second chat finishes summarizing first (with clean composer on chat-ide) -> promotes cleanly as Ready first!
+aiPromptInputEl.value = '';
+nodes.get('chat-second-load').data = makeChat('chat-second-load', 'Second Loading Chat', { working: false, ready: true, synthesizing: false, mtime: nowSec + 6 });
+assert.strictEqual(handleSummaryReadyContenders(['chat-second-load']), true);
+assert.strictEqual(selectedId, 'chat-second-load', 'Ready-first sibling must take stage from loading chat');
+assert.ok(toasts[toasts.length - 1].startsWith('Ready first · '), 'Expected Ready first toast when racing two loading chats');
+
+// 4. Back on empty state: an untracked skipped thread finishing in the background must NOT hijack the empty pane
+selectedId = null;
+drawerClasses.add('is-empty-state');
+pendingLoadingSpotlights.clear();
 skippedIds.add('chat-skipped');
 nodes.set('chat-skipped', { data: makeChat('chat-skipped', 'Skipped Chat', { working: false, ready: true, synthesizing: false, mtime: nowSec + 4 }) });
 assert.strictEqual(handleSummaryReadyContenders(['chat-skipped']), false);
 assert.strictEqual(selectedId, null, 'Untracked skipped chat must not open from empty state');
 assert.strictEqual(isDrawerEmptyStateOpen(), true);
 
-// 5. The tracked IDE chat finishes summarizing -> NOW it opens cleanly!
+// 5. Back on empty state: a tracked chat finishing summarizing opens cleanly!
+recordPendingLoadingSpotlight('chat-ide', { title: 'IDE Prompt Chat', turn: 3, mtime: nowSec + 6 });
 nodes.get('chat-ide').data = makeChat('chat-ide', 'IDE Prompt Chat', { working: false, ready: true, synthesizing: false, mtime: nowSec + 6 });
 assert.strictEqual(handleSummaryReadyContenders(['chat-ide']), true);
 assert.strictEqual(selectedId, 'chat-ide', 'Ready chat must auto-open once summary finishes');
@@ -319,28 +350,38 @@ fireSpotlight({
 assert.strictEqual(selectedId, 'chat-stale-w', 'Explicit finished_working spotlight must clear stale local working flag and open immediately');
 assert.strictEqual(isDrawerEmptyStateOpen(), false);
 
-// 8. Back on empty state after reload/sync: an unskipped ready thread waiting on user MUST auto-open via maybeAutoOpenReadyChatFromEmptyState,
-// while skipped/working/loading threads stay calm and active empty-state composer focus is respected!
+// 8. Back on empty state after reload/sync:
+// - Skipped-only & still-working threads keep empty state open.
+// - A thread that is ready for user EVEN WHILE results/summary are still loading MUST auto-open!
+// - Active empty-state composer focus is still respected until blurred.
 selectedId = null;
 drawerClasses.add('is-empty-state');
 nodes.clear();
 virtualThreadBubbles.clear();
 nodes.set('chat-skipped-only', { data: makeChat('chat-skipped-only', 'Skipped Only', { working: false, ready: true, synthesizing: false, mtime: nowSec + 11 }) });
 skippedIds.add('chat-skipped-only');
-nodes.set('chat-still-loading', { data: makeChat('chat-still-loading', 'Still Loading', { working: false, ready: false, synthesizing: true, mtime: nowSec + 12 }) });
-assert.strictEqual(maybeAutoOpenReadyChatFromEmptyState({ reason: 'restore_reload' }), false, 'Only skipped/loading threads must keep empty state open');
+nodes.set('chat-still-working', { data: makeChat('chat-still-working', 'Still Working', { working: true, ready: false, synthesizing: false, outcome: '', mtime: nowSec + 11.5 }) });
+assert.strictEqual(maybeAutoOpenReadyChatFromEmptyState({ reason: 'restore_reload' }), false, 'Only skipped/working threads must keep empty state open');
 assert.strictEqual(isDrawerEmptyStateOpen(), true);
 
-// Add a ready off-canvas virtual thread (like an active thread waiting on user) while composer is focused -> must NOT hijack focus
-virtualThreadBubbles.set('chat-ready-wait', makeChat('chat-ready-wait', 'Production Audit Decisions', { working: false, ready: true, synthesizing: false, mtime: nowSec + 13 }));
+// Add a finished thread whose summary is STILL LOADING while composer is focused -> must NOT hijack focus
+nodes.set('chat-still-loading', { data: makeChat('chat-still-loading', 'Still Loading', { working: false, ready: false, synthesizing: true, outcome: 'Short ok', mtime: nowSec + 12 }) });
 document.activeElement = aiPromptInputEl;
 assert.strictEqual(maybeAutoOpenReadyChatFromEmptyState({ reason: 'briefing_sync' }), false, 'Must not hijack while user is focused in new-chat composer');
 assert.strictEqual(selectedId, null);
 
-// Blur composer -> ready thread waiting on user MUST auto-open immediately!
+// Blur composer -> even with ONLY a loading-summary thread ready for user, MUST auto-open immediately!
 document.activeElement = null;
+assert.strictEqual(maybeAutoOpenReadyChatFromEmptyState({ reason: 'briefing_sync' }), true, 'Loading-summary ready thread must auto-open from empty state');
+assert.strictEqual(selectedId, 'chat-still-loading', 'Expected loading-summary thread to open immediately from seems quiet screen');
+assert.strictEqual(isDrawerEmptyStateOpen(), false);
+
+// 9. When BOTH a summary-ready thread and a still-loading thread exist on empty state, prefer the summary-ready one!
+selectedId = null;
+drawerClasses.add('is-empty-state');
+virtualThreadBubbles.set('chat-ready-wait', makeChat('chat-ready-wait', 'Production Audit Decisions', { working: false, ready: true, synthesizing: false, mtime: nowSec + 11.8 }));
 assert.strictEqual(maybeAutoOpenReadyChatFromEmptyState({ reason: 'briefing_sync' }), true, 'Ready unskipped thread must auto-open from empty state');
-assert.strictEqual(selectedId, 'chat-ready-wait', 'Expected ready off-canvas thread to open in right pane');
+assert.strictEqual(selectedId, 'chat-ready-wait', 'Summary-ready thread should rank ahead of still-loading thread when both exist');
 assert.strictEqual(isDrawerEmptyStateOpen(), false);
 
 console.log('ALL_EMPTY_STATE_SPOTLIGHT_SCENARIOS_OK');

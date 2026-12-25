@@ -116,6 +116,8 @@ DEFAULT_PREFS: dict[str, Any] = {
     },
     "onboarding_completed": False,
     "onboarding_version": 1,
+    "anonymous_update_ping": True,
+    "anonymous_client_id": "",
     "dismissed_threads": {},
 }
 
@@ -318,6 +320,9 @@ class PreferencesStore:
             # Drop deprecated shared flat keys if still present
             for legacy_k in ("glass_brightness", "glass_frost", "glass_pop", "glass_title_vivid", "glass_ink"):
                 merged.pop(legacy_k, None)
+            merged["anonymous_update_ping"] = bool(merged.get("anonymous_update_ping", True))
+            cid = str(merged.get("anonymous_client_id") or "").strip().lower()
+            merged["anonymous_client_id"] = cid if re.fullmatch(r"[a-f0-9-]{12,64}", cid) else ""
             if merged.get("panel_side") not in ("left", "right"):
                 merged["panel_side"] = "right"
             if merged.get("layout_mode") not in ("spiderweb", "fractal", "organic"):
@@ -340,7 +345,7 @@ class PreferencesStore:
                 merged["auto_brief_time"] = f"{bt_h:02d}:{bt_min:02d}" if (0 <= bt_h <= 23 and 0 <= bt_min <= 59) else "09:00"
             else:
                 merged["auto_brief_time"] = "09:00"
-            if merged.get("browser_agent_mode") not in ("copilot", "readonly"):
+            if merged.get("browser_agent_mode") not in ("readonly", "copilot", "auto"):
                 merged["browser_agent_mode"] = "copilot"
             raw_ps = merged.get("prompt_sound") if isinstance(merged.get("prompt_sound"), dict) else {}
             ps_def = DEFAULT_PREFS["prompt_sound"]
@@ -426,6 +431,19 @@ class PreferencesStore:
                 self._cached_mtime_ns = -2
                 self._cached_prefs = None
             return merged
+
+    def get_anonymous_client_id(self) -> str:
+        """Return a stable random anonymous ID for update checks, or '' if opted out."""
+        with self._lock:
+            cur = self.get()
+            if not cur.get("anonymous_update_ping", True):
+                return ""
+            cid = str(cur.get("anonymous_client_id") or "").strip().lower()
+            if re.fullmatch(r"[a-f0-9-]{12,64}", cid):
+                return cid
+            new_id = uuid.uuid4().hex[:24]
+            self.update({"anonymous_client_id": new_id})
+            return new_id
 
     def set_thread_dismissed(self, keys: list[str], dismissed: bool, *, mtime: float = 0.0) -> dict[str, float]:
         """Atomically dismiss or restore a chat thread by bubble_id / session_id keys."""
@@ -602,6 +620,8 @@ def sanitize_bug_payload_for_remote(report: dict[str, Any]) -> dict[str, Any]:
     return {
         "report_id": str(report.get("id") or ""),
         "product": "SpareMonitor",
+        "kind": str(report.get("kind") or "bug"),
+        "source": "app",
         "app_version": str(safe_ctx.get("app_version") or __version__),
         "area": str(report.get("area") or "general"),
         "description": str(report.get("description") or "")[:2000],
@@ -710,8 +730,9 @@ def submit_bug_report_remote(
 
 
 class BugReportStore:
-    """Thread-safe atomic JSON store for in-app SpareMonitor bug reports."""
+    """Thread-safe atomic JSON store for in-app SpareMonitor feedback & bug reports."""
 
+    VALID_KINDS = ("bug", "idea", "love", "feedback")
     VALID_AREAS = ("general", "ui", "calendar", "browser", "threads", "canvas")
     VALID_STATUSES = ("open", "resolved")
     VALID_DELIVERY_STATUSES = ("sent", "queued", "local")
@@ -744,6 +765,7 @@ class BugReportStore:
         self,
         *,
         description: str,
+        kind: str = "bug",
         area: str = "general",
         contact: str = "",
         context: dict[str, Any] | None = None,
@@ -754,6 +776,9 @@ class BugReportStore:
         clean_desc = (description or "").strip()
         if not clean_desc:
             raise ValueError("description is required")
+        clean_kind = (kind or "bug").strip().lower()
+        if clean_kind not in self.VALID_KINDS:
+            clean_kind = "bug"
         clean_area = (area or "general").strip().lower()
         if clean_area not in self.VALID_AREAS:
             clean_area = "general"
@@ -787,6 +812,7 @@ class BugReportStore:
                     )
         report = {
             "id": f"bug-{uuid.uuid4().hex[:8]}",
+            "kind": clean_kind,
             "description": clean_desc[:2000],
             "area": clean_area,
             "contact": clean_contact,

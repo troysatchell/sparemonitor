@@ -8,8 +8,10 @@ agent safety:
     (navigate, reload, click @e1, fill @e2, eval, live console.error & HTTP 4xx/5xx).
   - External web origins (`github.com`, `x.com`, `google.com`, etc.): default to
     `copilot` ON so agents can act directly in SpareMonitor's browser whenever asked
-    (users can optionally toggle `readonly` in-pane at any time). `eval` is disabled on
-    external origins by default.
+    (users can cycle `readonly` → `copilot` → `auto` in-pane at any time:
+    `copilot` pauses for 1-tap approval before destructive/submit actions, while
+    `auto` skips those confirmation prompts). `eval` is disabled on external origins
+    by default.
   - Always yields to the user on CAPTCHA/anti-bot challenges or payment/password/2FA fields.
 
 Backward-compatible channel aliases (`dev`, `web`, `browser`) all operate on the same
@@ -33,9 +35,9 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 VALID_CHANNELS = ("dev", "web", "browser")
-WEB_MODES = ("readonly", "copilot")
+WEB_MODES = ("readonly", "copilot", "auto")
 READ_ONLY_SAFE_ACTIONS = frozenset(
-    {"status", "snapshot", "read", "console", "network", "tabs", "open", "navigate", "new_tab", "switch_tab", "screenshot", "await_human"}
+    {"status", "snapshot", "read", "console", "network", "tabs", "profiles", "open", "navigate", "new_tab", "switch_tab", "screenshot", "await_human"}
 )
 MUTATING_WEB_ACTIONS = frozenset(
     {"reload", "back", "forward", "click", "dblclick", "hover", "fill", "press", "scroll", "select", "eval", "close_tab", "upload", "batch"}
@@ -1053,6 +1055,12 @@ def normalize_browser_url(raw: str, *, server_port: int = 8844) -> str:
     return f"https://www.google.com/search?q={quote_plus(s)}"
 
 
+def _allow_external_eval() -> bool:
+    """Return True when JS eval is explicitly opted in on external origins (SPAREMONITOR_ALLOW_EXTERNAL_EVAL=1)."""
+    raw = str(os.environ.get("SPAREMONITOR_ALLOW_EXTERNAL_EVAL", "0")).strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def is_local_dev_url(url: str) -> bool:
     """Return True when `url` targets a loopback dev server or SpareMonitor local file preview."""
     raw = (url or "").strip()
@@ -1103,7 +1111,7 @@ class BrowserBridge:
     ON (with optional Read-Only toggle in-pane).
     """
 
-    def __init__(self, default_mode: str = "copilot", *, confirm_destructive: bool = True) -> None:
+    def __init__(self, default_mode: str = "copilot", *, confirm_destructive: bool | None = None) -> None:
         self._lock = threading.Lock()
         self._act_lock = threading.RLock()
         self._act_owner_tid: int | None = None
@@ -1113,14 +1121,14 @@ class BrowserBridge:
         self._human_yield_ev = threading.Event()
         self._human_yield_resolution: dict[str, Any] = {}
         self._approved_destructive: dict[str, float] = {}
-        self._confirm_destructive: bool = bool(confirm_destructive)
         self._last_live_client_at: float = 0.0
         init_mode = str(default_mode or "copilot").strip().lower()
         if init_mode not in WEB_MODES:
             init_mode = "copilot"
+        self._confirm_destructive: bool = (init_mode != "auto") if confirm_destructive is None else bool(confirm_destructive)
         self._state: dict[str, Any] = {
             "channel": "web",
-            "mode": init_mode,  # external web mode: 'copilot' (default) | 'readonly' (localhost is always autonomous R/W)
+            "mode": init_mode,  # external web mode: 'readonly' | 'copilot' (default) | 'auto' (localhost is always autonomous R/W)
             "confirm_destructive": self._confirm_destructive,
             "open": False,
             "engine": "web-fallback",  # upgraded to 'macos-wkwebview' when native bridge connects
@@ -1137,6 +1145,9 @@ class BrowserBridge:
             "network_failures": [],
             "tabs": [],
             "active_tab_id": "",
+            "profiles": [],
+            "active_profile_id": "default",
+            "supports_isolated_profiles": True,
             "updated_at": 0.0,
         }
 
@@ -1170,14 +1181,23 @@ class BrowserBridge:
 
     def set_web_mode(self, mode: str | None = None, *, confirm_destructive: bool | None = None) -> dict[str, Any]:
         with self._lock:
-            if mode is not None and str(mode).strip():
+            has_mode = mode is not None and bool(str(mode).strip())
+            if has_mode:
                 norm = str(mode).strip().lower()
                 if norm not in WEB_MODES:
                     raise ValueError(f"mode must be one of {WEB_MODES}")
                 self._state["mode"] = norm
+                if confirm_destructive is None:
+                    self._confirm_destructive = norm != "auto"
+                    self._state["confirm_destructive"] = self._confirm_destructive
             if confirm_destructive is not None:
                 self._confirm_destructive = bool(confirm_destructive)
                 self._state["confirm_destructive"] = self._confirm_destructive
+                if not has_mode:
+                    if not self._confirm_destructive and self._state.get("mode") == "copilot":
+                        self._state["mode"] = "auto"
+                    elif self._confirm_destructive and self._state.get("mode") == "auto":
+                        self._state["mode"] = "copilot"
             self._state["updated_at"] = time.time()
             return self._snapshot_for_channel("web")
 
@@ -1203,6 +1223,9 @@ class BrowserBridge:
                 "network_failures",
                 "tabs",
                 "active_tab_id",
+                "profiles",
+                "active_profile_id",
+                "supports_isolated_profiles",
             ):
                 if key in patch and patch[key] is not None:
                     st[key] = patch[key]
@@ -1286,13 +1309,13 @@ class BrowserBridge:
                 "error": "Automated entry on payment, password, or 2FA fields is blocked. Complete it directly in SpareMonitor.",
             }
 
-        # Guardrail 1b: disable arbitrary JS eval on non-local external origins unless explicitly opted in
+        # Guardrail 1b: block arbitrary JS eval on external origins by default unless explicitly opted in via SPAREMONITOR_ALLOW_EXTERNAL_EVAL=1
         if act == "eval" and not bool((payload or {}).get("user_initiated")):
             with self._lock:
                 cur_url = str(self._state.get("url") or "")
             raw_eval_target = str((payload or {}).get("url") or "").strip()
             eval_url = normalize_browser_url(raw_eval_target) if raw_eval_target else cur_url
-            allow_ext_eval = os.environ.get("SPAREMONITOR_ALLOW_EXTERNAL_EVAL") == "1"
+            allow_ext_eval = _allow_external_eval()
             if not is_local_dev_url(eval_url) and not allow_ext_eval:
                 return False, {
                     "ok": False,
@@ -1300,8 +1323,8 @@ class BrowserBridge:
                     "channel": "web",
                     "url": eval_url,
                     "error": (
-                        "JavaScript eval is disabled on external websites for security. "
-                        "Use localhost/local previews or set SPAREMONITOR_ALLOW_EXTERNAL_EVAL=1 to opt in."
+                        "JavaScript eval is disabled on external websites by default. "
+                        "Use localhost/local previews or set SPAREMONITOR_ALLOW_EXTERNAL_EVAL=1 to allow."
                     ),
                 }
 
@@ -1357,7 +1380,7 @@ class BrowserBridge:
                     "error": (
                         "Browser is in Read-Only mode for external websites. "
                         "Agents can read/snapshot/open/switch tabs or act freely on localhost tabs; "
-                        "flip the `Co-Pilot` pill in SpareMonitor's Browser bar to allow agent clicks here."
+                        "flip the `Co-Pilot` / `Auto` pill in SpareMonitor's Browser bar to allow agent clicks here."
                     ),
                 }
         return True, None
@@ -1373,7 +1396,24 @@ class BrowserBridge:
             ev, box = entry
             box.update(result if isinstance(result, dict) else {"ok": True, "result": result})
             patch: dict[str, Any] = {}
-            for k in ("url", "title", "selection", "markdown", "headings", "elements", "snap_id", "layer_sig", "console_errors", "network_failures", "tabs", "active_tab_id", "engine"):
+            for k in (
+                "url",
+                "title",
+                "selection",
+                "markdown",
+                "headings",
+                "elements",
+                "snap_id",
+                "layer_sig",
+                "console_errors",
+                "network_failures",
+                "tabs",
+                "active_tab_id",
+                "profiles",
+                "active_profile_id",
+                "supports_isolated_profiles",
+                "engine",
+            ):
                 if k in box and box[k] is not None:
                     patch[k] = box[k]
             if patch:
@@ -1996,7 +2036,7 @@ class BrowserBridge:
                 self._state["open"] = True
                 self._state["updated_at"] = time.time()
 
-        if act == "eval" and os.environ.get("SPAREMONITOR_ALLOW_EXTERNAL_EVAL") == "1":
+        if act == "eval" and _allow_external_eval():
             body["_allow_external_eval"] = True
 
         if act == "status":
@@ -2247,6 +2287,18 @@ class BrowserBridge:
                 "channel": channel,
                 "tabs": cached.get("tabs", []),
                 "active_tab_id": cached.get("active_tab_id", ""),
+                "profiles": cached.get("profiles", []),
+                "active_profile_id": cached.get("active_profile_id", "default"),
+                "live_client": False,
+            }
+
+        if action == "profiles":
+            return {
+                "ok": True,
+                "channel": channel,
+                "profiles": cached.get("profiles", []),
+                "active_profile_id": cached.get("active_profile_id", "default"),
+                "supports_isolated_profiles": bool(cached.get("supports_isolated_profiles", True)),
                 "live_client": False,
             }
 
@@ -3180,6 +3232,111 @@ def popout_in_external_browser(
     }
 
 
+def _inspect_chromium_cookie_metadata(cookie_file: Any) -> dict[str, Any]:
+    """Read-only, zero-secret cookie metadata summary (counts & session-presence booleans only).
+
+    NEVER reads cookie values or encrypted blobs, and never touches macOS Keychain.
+    Copies Cookies (+ WAL/SHM sidecars if present) to an isolated 0700 temp directory
+    so a running Chromium browser is never locked or mutated.
+    """
+    import shutil as _shutil
+    import sqlite3 as _sqlite3
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+
+    summary: dict[str, Any] = {
+        "active_cookies": 0,
+        "gmail_slots": 0,
+        "x_multi_account": False,
+        "has_x": False,
+        "has_reddit": False,
+        "has_github": False,
+        "has_google": False,
+    }
+    cpath = _Path(cookie_file)
+    if not cpath.exists():
+        return summary
+
+    win_epoch_offset = 11_644_473_600.0
+    now_unix = time.time()
+    try:
+        with _tempfile.TemporaryDirectory(prefix="sm-cookie-meta-") as td:
+            try:
+                os.chmod(td, 0o700)
+            except OSError:
+                pass
+            dst = _Path(td) / "Cookies"
+            _shutil.copy2(cpath, dst)
+            try:
+                os.chmod(dst, 0o600)
+            except OSError:
+                pass
+            for ext in ("-wal", "-shm"):
+                side = _Path(f"{cpath}{ext}")
+                if side.exists():
+                    dst_side = _Path(f"{dst}{ext}")
+                    try:
+                        _shutil.copy2(side, dst_side)
+                        os.chmod(dst_side, 0o600)
+                    except OSError:
+                        pass
+            con = _sqlite3.connect(f"file:{dst}?mode=ro", uri=True, timeout=0.6)
+            try:
+                cur = con.cursor()
+                cols = {r[1] for r in cur.execute("PRAGMA table_info(cookies)").fetchall()}
+                where_np = "top_frame_site_key = ''" if "top_frame_site_key" in cols else "1=1"
+                active_clause = f"({where_np}) AND (expires_utc = 0 OR (expires_utc / 1000000.0 - ?) > ?)"
+                row = cur.execute(
+                    f"SELECT COUNT(*) FROM cookies WHERE {active_clause}",
+                    (win_epoch_offset, now_unix),
+                ).fetchone()
+                summary["active_cookies"] = int(row[0] if row else 0)
+
+                gmail_rows = cur.execute(
+                    f"""SELECT DISTINCT path FROM cookies
+                        WHERE {active_clause}
+                          AND host_key = 'mail.google.com'
+                          AND path LIKE '/mail/u/%'""",
+                    (win_epoch_offset, now_unix),
+                ).fetchall()
+                slots: set[str] = set()
+                for (pth,) in gmail_rows:
+                    m = re.match(r"^/mail/u/(\d+)(?:/|$)", str(pth or ""))
+                    if m:
+                        slots.add(m.group(1))
+                summary["gmail_slots"] = len(slots)
+
+                key_rows = cur.execute(
+                    f"""SELECT host_key, name FROM cookies
+                        WHERE {active_clause}
+                          AND host_key IN ('.x.com', 'x.com', '.twitter.com', '.google.com', 'accounts.google.com', '.reddit.com', 'www.reddit.com', '.github.com', 'github.com')""",
+                    (win_epoch_offset, now_unix),
+                ).fetchall()
+                for host_key, name in key_rows:
+                    hk = str(host_key or "").lower()
+                    nm = str(name or "")
+                    if hk in (".x.com", "x.com", ".twitter.com"):
+                        if nm == "auth_multi":
+                            summary["x_multi_account"] = True
+                            summary["has_x"] = True
+                        elif nm == "auth_token":
+                            summary["has_x"] = True
+                    elif hk in (".google.com", "accounts.google.com"):
+                        if nm in ("SID", "__Secure-1PSID", "LSID", "__Host-1PLSID"):
+                            summary["has_google"] = True
+                    elif hk in (".reddit.com", "www.reddit.com"):
+                        if nm in ("reddit_session", "token_v2", "session_tracker"):
+                            summary["has_reddit"] = True
+                    elif hk in (".github.com", "github.com"):
+                        if nm in ("user_session", "__Host-user_session_same_site"):
+                            summary["has_github"] = True
+            finally:
+                con.close()
+    except Exception:
+        pass
+    return summary
+
+
 def list_local_chrome_profiles(home: Any = None) -> list[dict[str, Any]]:
     """Read-only metadata discovery of local Chromium profiles (Vivaldi, Chrome, Arc, Brave, Edge, etc.)."""
     import json as _json
@@ -3204,7 +3361,23 @@ def list_local_chrome_profiles(home: Any = None) -> list[dict[str, Any]]:
                     info_cache = {k: v for k, v in cache.items() if isinstance(v, dict)}
             except Exception:
                 info_cache = {}
-        candidate_dirs = list(info_cache.keys()) or ["Default"]
+        candidate_dirs: list[str] = list(info_cache.keys())
+        try:
+            for child in sorted(root.iterdir()):
+                if not child.is_dir():
+                    continue
+                cname = child.name
+                if cname in ("Guest Profile", "System Profile", "Snapshots"):
+                    continue
+                if cname in candidate_dirs:
+                    continue
+                if cname == "Default" or cname.startswith("Profile "):
+                    if (child / "Cookies").exists() or (child / "Network" / "Cookies").exists():
+                        candidate_dirs.append(cname)
+        except OSError:
+            pass
+        if not candidate_dirs:
+            candidate_dirs = ["Default"]
         for pdir in candidate_dirs:
             prof_path = root / pdir
             cookie_file = prof_path / "Cookies"
@@ -3212,19 +3385,41 @@ def list_local_chrome_profiles(home: Any = None) -> list[dict[str, Any]]:
                 cookie_file = prof_path / "Network" / "Cookies"
             if not cookie_file.exists():
                 continue
-            try:
-                cookies_mtime = float(cookie_file.stat().st_mtime)
-            except OSError:
-                cookies_mtime = 0.0
+            cookies_mtime = 0.0
+            for candidate_f in (cookie_file, _Path(f"{cookie_file}-wal")):
+                try:
+                    if candidate_f.exists():
+                        cookies_mtime = max(cookies_mtime, float(candidate_f.stat().st_mtime))
+                except OSError:
+                    pass
             meta = info_cache.get(pdir, {})
             raw_name = str(meta.get("name") or "").strip()
             gaia_name = str(meta.get("gaia_name") or "").strip()
             email = str(meta.get("user_name") or "").strip()
+            emails: list[str] = []
+            if email:
+                emails.append(email)
+            prefs_path = prof_path / "Preferences"
+            if prefs_path.exists():
+                try:
+                    pdata = _json.loads(prefs_path.read_text(encoding="utf-8", errors="replace"))
+                    accts = pdata.get("account_info")
+                    if isinstance(accts, list):
+                        for item in accts:
+                            if isinstance(item, dict):
+                                em = str(item.get("email") or "").strip()
+                                if em and em.lower() not in {e.lower() for e in emails}:
+                                    emails.append(em)
+                except Exception:
+                    pass
+            if not email and emails:
+                email = emails[0]
             display = gaia_name or raw_name or pdir
             try:
                 active_time = float(meta.get("active_time") or 0.0)
             except (TypeError, ValueError):
                 active_time = 0.0
+            cmeta = _inspect_chromium_cookie_metadata(cookie_file)
             profiles.append(
                 {
                     "id": f"{browser_id}::{pdir}",
@@ -3234,15 +3429,19 @@ def list_local_chrome_profiles(home: Any = None) -> list[dict[str, Any]]:
                     "name": display,
                     "profile_label": raw_name or pdir,
                     "email": email,
+                    "emails": emails,
                     "active_time": active_time,
                     "cookies_mtime": cookies_mtime,
                     "is_default_browser": bool(default_browser_id and browser_id == default_browser_id),
+                    **cmeta,
                 }
             )
     profiles.sort(
         key=lambda p: (
-            0 if p.get("is_default_browser") else (1 if p["browser_id"] == "chrome" else 2),
+            0 if int(p.get("active_cookies") or 0) > 0 else 1,
+            0 if (p.get("is_default_browser") and int(p.get("active_cookies") or 0) > 0) else 1,
             -float(p.get("cookies_mtime") or 0.0),
+            -int(p.get("active_cookies") or 0),
             -float(p.get("active_time") or 0.0),
             p["name"].lower(),
         )

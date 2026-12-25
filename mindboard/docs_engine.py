@@ -658,6 +658,25 @@ def _clone_docs_with_fresh_age(docs: list[DocSummary], max_docs: int, now_ts: fl
 _FAST_DIR_GATE_CACHE: dict[str, tuple[list[str], tuple[int, ...], tuple[tuple[str, int, int], ...], str, str, list[DocSummary]]] = {}
 
 
+def get_workspace_meta_cached(workspace_root: Path) -> tuple[str, str]:
+    """Return cached `(brand, workspace_kind)` gated on root directory `st_mtime_ns`."""
+    root = workspace_root.expanduser().resolve()
+    root_str = str(root)
+    try:
+        root_mtime_ns = os.stat(root_str).st_mtime_ns
+    except OSError:
+        return (root.name or "Project", "software")
+    with _DOC_CACHE_LOCK:
+        ws_meta = _WS_META_CACHE.get(root_str)
+    if ws_meta is not None and ws_meta[0] == root_mtime_ns:
+        return (ws_meta[1], ws_meta[2])
+    brand = _brand_for_workspace(root)
+    ws_kind = detect_workspace_kind(root)
+    with _DOC_CACHE_LOCK:
+        _WS_META_CACHE[root_str] = (root_mtime_ns, brand, ws_kind)
+    return (brand, ws_kind)
+
+
 def scan_startup_docs(workspace_root: Path, *, max_docs: int = 14) -> list[DocSummary]:
     """Discover and rank the most important startup/book .md files in a workspace (dir-mtime gated & zero-fragmentation cached)."""
     root = workspace_root.expanduser().resolve()

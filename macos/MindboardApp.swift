@@ -206,6 +206,261 @@ final class NativeVoiceEngine {
 
 // MARK: - Opt-In Chrome / Chromium Session Importer (Keychain + PBKDF2 + AES-128-CBC → WKHTTPCookieStore)
 
+// MARK: - Isolated Multi-Profile Browser Containers (`WKWebsiteDataStore(forIdentifier:)`)
+
+struct BrowserProfileContainer {
+    let id: String
+    var name: String
+    var color: String
+    let storeUUID: String?
+    var lastSync: [String: Any]
+    var lastCookieMtime: Double
+
+    var isDefault: Bool { id == "default" || storeUUID == nil }
+
+    func toDict() -> [String: Any] {
+        var d: [String: Any] = [
+            "id": id,
+            "name": name,
+            "color": color,
+            "is_default": isDefault,
+            "last_cookie_mtime": lastCookieMtime,
+        ]
+        if let u = storeUUID, !u.isEmpty {
+            d["store_uuid"] = u
+        }
+        if !lastSync.isEmpty {
+            d["last_sync"] = lastSync
+        }
+        return d
+    }
+
+    func toPublicPayload() -> [String: Any] {
+        let browserLabel = (lastSync["browser"] as? String) ?? ""
+        let email = (lastSync["email"] as? String) ?? ""
+        let profName = (lastSync["profile_name"] as? String) ?? ""
+        let imported = (lastSync["imported"] as? Int) ?? 0
+        var summary = ""
+        if imported > 0 || !browserLabel.isEmpty {
+            let who = !email.isEmpty ? email : (!profName.isEmpty ? profName : browserLabel)
+            summary = !browserLabel.isEmpty && !who.isEmpty && who != browserLabel
+                ? "\(browserLabel) · \(who)"
+                : (!who.isEmpty ? who : browserLabel)
+        }
+        return [
+            "id": id,
+            "name": name,
+            "color": color,
+            "is_default": isDefault,
+            "last_sync": lastSync,
+            "last_cookie_mtime": lastCookieMtime,
+            "sync_summary": summary,
+        ]
+    }
+}
+
+final class BrowserProfileStore {
+    static let storageKey = "SpareMonitorBrowserProfilesV1"
+    static let paletteOrder = ["periwinkle", "mint", "yellow", "tangerine", "sky", "crimson"]
+
+    static var supportsIsolatedProfiles: Bool {
+        if #available(macOS 14.0, *) { return true }
+        return false
+    }
+
+    private var containers: [BrowserProfileContainer] = []
+
+    init() {
+        load()
+    }
+
+    private func load() {
+        var loaded: [BrowserProfileContainer] = []
+        if let raw = UserDefaults.standard.array(forKey: Self.storageKey) as? [[String: Any]] {
+            for item in raw {
+                guard let id = item["id"] as? String, !id.isEmpty else { continue }
+                let name = ((item["name"] as? String) ?? (id == "default" ? "Main" : "Profile")).trimmingCharacters(in: .whitespacesAndNewlines)
+                let color = (item["color"] as? String) ?? (id == "default" ? "sky" : "periwinkle")
+                let uuid = (id == "default") ? nil : (item["store_uuid"] as? String)
+                let lastSync = (item["last_sync"] as? [String: Any]) ?? [:]
+                let lastMtime = (item["last_cookie_mtime"] as? NSNumber)?.doubleValue ?? 0
+                loaded.append(BrowserProfileContainer(
+                    id: id,
+                    name: name.isEmpty ? (id == "default" ? "Main" : "Profile") : name,
+                    color: color,
+                    storeUUID: uuid,
+                    lastSync: lastSync,
+                    lastCookieMtime: lastMtime
+                ))
+            }
+        }
+        if !loaded.contains(where: { $0.id == "default" }) {
+            let legacySync = UserDefaults.standard.dictionary(forKey: "MindboardChromeLastSyncV1") ?? [:]
+            let legacyMtime = UserDefaults.standard.double(forKey: "MindboardChromeLastCookieMtimeV1")
+            loaded.insert(BrowserProfileContainer(
+                id: "default",
+                name: "Main",
+                color: "sky",
+                storeUUID: nil,
+                lastSync: legacySync,
+                lastCookieMtime: legacyMtime
+            ), at: 0)
+        } else if let idx = loaded.firstIndex(where: { $0.id == "default" }) {
+            if loaded[idx].lastSync.isEmpty {
+                let legacySync = UserDefaults.standard.dictionary(forKey: "MindboardChromeLastSyncV1") ?? [:]
+                let legacyMtime = UserDefaults.standard.double(forKey: "MindboardChromeLastCookieMtimeV1")
+                if !legacySync.isEmpty {
+                    loaded[idx].lastSync = legacySync
+                    loaded[idx].lastCookieMtime = legacyMtime
+                }
+            }
+            if idx != 0 {
+                let def = loaded.remove(at: idx)
+                loaded.insert(def, at: 0)
+            }
+        }
+        self.containers = loaded
+        persist()
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(containers.map { $0.toDict() }, forKey: Self.storageKey)
+    }
+
+    func allProfiles() -> [BrowserProfileContainer] {
+        return containers
+    }
+
+    func listPayloads() -> [[String: Any]] {
+        return containers.map { $0.toPublicPayload() }
+    }
+
+    func profile(forId id: String?) -> BrowserProfileContainer {
+        let clean = (id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty, let exact = containers.first(where: { $0.id == clean }) {
+            return exact
+        }
+        return containers[0]
+    }
+
+    func profile(forIdOrName raw: String?) -> BrowserProfileContainer {
+        let clean = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { return containers[0] }
+        if let exact = containers.first(where: { $0.id == clean }) { return exact }
+        let low = clean.lowercased()
+        if low == "main" || low == "default" { return containers[0] }
+        if let byName = containers.first(where: { $0.name.lowercased() == low }) { return byName }
+        return containers[0]
+    }
+
+    func dataStore(forProfileId id: String) -> WKWebsiteDataStore {
+        let prof = profile(forId: id)
+        guard !prof.isDefault, let uuidStr = prof.storeUUID, let uuid = UUID(uuidString: uuidStr) else {
+            return .default()
+        }
+        if #available(macOS 14.0, *) {
+            return WKWebsiteDataStore(forIdentifier: uuid)
+        }
+        return .default()
+    }
+
+    @discardableResult
+    func createProfile(name rawName: String, color rawColor: String? = nil) -> BrowserProfileContainer {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "Profile \(containers.count)" : String(trimmed.prefix(32))
+        let chosenColor: String
+        if let c = rawColor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           Self.paletteOrder.contains(c) {
+            chosenColor = c
+        } else {
+            let customCount = max(0, containers.count - 1)
+            chosenColor = Self.paletteOrder[customCount % Self.paletteOrder.count]
+        }
+        let shortHex = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased()
+        let item = BrowserProfileContainer(
+            id: "prof-\(shortHex)",
+            name: finalName,
+            color: chosenColor,
+            storeUUID: UUID().uuidString,
+            lastSync: [:],
+            lastCookieMtime: 0
+        )
+        containers.append(item)
+        persist()
+        return item
+    }
+
+    @discardableResult
+    func renameProfile(id: String, name rawName: String?, color rawColor: String? = nil) -> BrowserProfileContainer? {
+        guard let idx = containers.firstIndex(where: { $0.id == id }) else { return nil }
+        if let n = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
+            containers[idx].name = String(n.prefix(32))
+        }
+        if let c = rawColor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           Self.paletteOrder.contains(c) {
+            containers[idx].color = c
+        }
+        persist()
+        return containers[idx]
+    }
+
+    func deleteProfile(id: String, completion: @escaping (Bool) -> Void) {
+        guard id != "default", let idx = containers.firstIndex(where: { $0.id == id }) else {
+            completion(false)
+            return
+        }
+        let removed = containers.remove(at: idx)
+        persist()
+        if #available(macOS 14.0, *),
+           let uuidStr = removed.storeUUID,
+           let uuid = UUID(uuidString: uuidStr) {
+            WKWebsiteDataStore.remove(forIdentifier: uuid) { _ in
+                DispatchQueue.main.async { completion(true) }
+            }
+        } else {
+            DispatchQueue.main.async { completion(true) }
+        }
+    }
+
+    func recordSync(profileId: String, syncMeta: [String: Any], cookiesMtime: Double) {
+        let targetId = profile(forId: profileId).id
+        guard let idx = containers.firstIndex(where: { $0.id == targetId }) else { return }
+        containers[idx].lastSync = syncMeta
+        if cookiesMtime > 0 {
+            containers[idx].lastCookieMtime = cookiesMtime
+        }
+        persist()
+        if targetId == "default" {
+            UserDefaults.standard.set(syncMeta, forKey: "MindboardChromeLastSyncV1")
+            if cookiesMtime > 0 {
+                UserDefaults.standard.set(cookiesMtime, forKey: "MindboardChromeLastCookieMtimeV1")
+            }
+        }
+    }
+
+    func clearSyncMeta(profileId: String) {
+        if profileId == "all" {
+            for idx in containers.indices {
+                containers[idx].lastSync = [:]
+                containers[idx].lastCookieMtime = 0
+            }
+            persist()
+            UserDefaults.standard.removeObject(forKey: "MindboardChromeLastSyncV1")
+            UserDefaults.standard.removeObject(forKey: "MindboardChromeLastCookieMtimeV1")
+            return
+        }
+        let targetId = profile(forId: profileId).id
+        guard let idx = containers.firstIndex(where: { $0.id == targetId }) else { return }
+        containers[idx].lastSync = [:]
+        containers[idx].lastCookieMtime = 0
+        persist()
+        if targetId == "default" {
+            UserDefaults.standard.removeObject(forKey: "MindboardChromeLastSyncV1")
+            UserDefaults.standard.removeObject(forKey: "MindboardChromeLastCookieMtimeV1")
+        }
+    }
+}
+
 final class ChromeSessionImporter {
     struct BrowserSpec {
         let id: String
@@ -291,10 +546,178 @@ final class ChromeSessionImporter {
         return nil
     }
 
+    private static func inspectCookieMetadata(dbURL: URL) -> [String: Any] {
+        var activeCookies = 0
+        var gmailSlots = 0
+        var xMultiAccount = false
+        var hasX = false
+        var hasReddit = false
+        var hasGitHub = false
+        var hasGoogle = false
+
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory.appendingPathComponent("sm-cmeta-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmpDir) }
+        do {
+            try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let tmpDb = tmpDir.appendingPathComponent("Cookies")
+            try fm.copyItem(at: dbURL, to: tmpDb)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpDb.path)
+            for ext in ["-wal", "-shm"] {
+                let side = URL(fileURLWithPath: dbURL.path + ext)
+                if fm.fileExists(atPath: side.path) {
+                    let dstSide = URL(fileURLWithPath: tmpDb.path + ext)
+                    try? fm.copyItem(at: side, to: dstSide)
+                    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dstSide.path)
+                }
+            }
+            var db: OpaquePointer?
+            if sqlite3_open_v2(tmpDb.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let handle = db {
+                defer { sqlite3_close(handle) }
+                let nowUnix = Date().timeIntervalSince1970
+                let windowsEpochOffset: Double = 11_644_473_600.0
+                let cutoffUtc = Int64((nowUnix + windowsEpochOffset) * 1_000_000.0)
+
+                var hasPartitionCol = false
+                var pragmaStmt: OpaquePointer?
+                if sqlite3_prepare_v2(handle, "PRAGMA table_info(cookies)", -1, &pragmaStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(pragmaStmt) == SQLITE_ROW {
+                        if let colPtr = sqlite3_column_text(pragmaStmt, 1),
+                           String(cString: colPtr) == "top_frame_site_key" {
+                            hasPartitionCol = true
+                            break
+                        }
+                    }
+                }
+                sqlite3_finalize(pragmaStmt)
+
+                let whereNP = hasPartitionCol ? "top_frame_site_key = ''" : "1=1"
+                let activeClause = "(\(whereNP)) AND (expires_utc = 0 OR expires_utc > \(cutoffUtc))"
+
+                var cntStmt: OpaquePointer?
+                if sqlite3_prepare_v2(handle, "SELECT COUNT(*) FROM cookies WHERE \(activeClause)", -1, &cntStmt, nil) == SQLITE_OK {
+                    if sqlite3_step(cntStmt) == SQLITE_ROW {
+                        activeCookies = Int(sqlite3_column_int64(cntStmt, 0))
+                    }
+                }
+                sqlite3_finalize(cntStmt)
+
+                var gmailSet = Set<String>()
+                var gmailStmt: OpaquePointer?
+                let gmailSql = "SELECT DISTINCT path FROM cookies WHERE \(activeClause) AND host_key = 'mail.google.com' AND path LIKE '/mail/u/%'"
+                if sqlite3_prepare_v2(handle, gmailSql, -1, &gmailStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(gmailStmt) == SQLITE_ROW {
+                        if let pPtr = sqlite3_column_text(gmailStmt, 0) {
+                            let pStr = String(cString: pPtr)
+                            let rest = pStr.dropFirst("/mail/u/".count)
+                            let digits = rest.prefix(while: { $0.isNumber })
+                            if !digits.isEmpty {
+                                gmailSet.insert(String(digits))
+                            }
+                        }
+                    }
+                }
+                sqlite3_finalize(gmailStmt)
+                gmailSlots = gmailSet.count
+
+                var keyStmt: OpaquePointer?
+                let keySql = """
+                SELECT host_key, name FROM cookies
+                WHERE \(activeClause)
+                  AND host_key IN ('.x.com', 'x.com', '.twitter.com', '.google.com', 'accounts.google.com', '.reddit.com', 'www.reddit.com', '.github.com', 'github.com')
+                """
+                if sqlite3_prepare_v2(handle, keySql, -1, &keyStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(keyStmt) == SQLITE_ROW {
+                        guard let hPtr = sqlite3_column_text(keyStmt, 0),
+                              let nPtr = sqlite3_column_text(keyStmt, 1) else { continue }
+                        let hk = String(cString: hPtr).lowercased()
+                        let nm = String(cString: nPtr)
+                        if hk == ".x.com" || hk == "x.com" || hk == ".twitter.com" {
+                            if nm == "auth_multi" {
+                                xMultiAccount = true
+                                hasX = true
+                            } else if nm == "auth_token" {
+                                hasX = true
+                            }
+                        } else if hk == ".google.com" || hk == "accounts.google.com" {
+                            if nm == "SID" || nm == "__Secure-1PSID" || nm == "LSID" || nm == "__Host-1PLSID" {
+                                hasGoogle = true
+                            }
+                        } else if hk == ".reddit.com" || hk == "www.reddit.com" {
+                            if nm == "reddit_session" || nm == "token_v2" || nm == "session_tracker" {
+                                hasReddit = true
+                            }
+                        } else if hk == ".github.com" || hk == "github.com" {
+                            if nm == "user_session" || nm == "__Host-user_session_same_site" {
+                                hasGitHub = true
+                            }
+                        }
+                    }
+                }
+                sqlite3_finalize(keyStmt)
+            }
+        } catch {
+            // Keep zeroed metadata defaults on read errors
+        }
+        return [
+            "active_cookies": activeCookies,
+            "gmail_slots": gmailSlots,
+            "x_multi_account": xMultiAccount,
+            "has_x": hasX,
+            "has_reddit": hasReddit,
+            "has_github": hasGitHub,
+            "has_google": hasGoogle,
+        ]
+    }
+
+    private static func readProfileEmails(rootURL: URL, profileDir: String, primaryEmail: String) -> [String] {
+        var emails: [String] = []
+        let cleanPrimary = primaryEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPrimary.isEmpty {
+            emails.append(cleanPrimary)
+        }
+        let prefsURL = rootURL.appendingPathComponent(profileDir).appendingPathComponent("Preferences")
+        if let data = try? Data(contentsOf: prefsURL),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let accounts = obj["account_info"] as? [[String: Any]] {
+            for acct in accounts {
+                let em = (acct["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !em.isEmpty && !emails.contains(where: { $0.lowercased() == em.lowercased() }) {
+                    emails.append(em)
+                }
+            }
+        }
+        return emails
+    }
+
     static func listProfiles() -> [[String: Any]] {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         var results: [[String: Any]] = []
+
+        let bundleToId: [String: String] = [
+            "com.google.chrome": "chrome",
+            "com.vivaldi.vivaldi": "vivaldi",
+            "company.thebrowser.browser": "arc",
+            "company.thebrowser.dia": "dia",
+            "com.brave.browser": "brave",
+            "com.microsoft.edgemac": "edge",
+            "com.operasoftware.opera": "opera",
+            "com.google.chrome.canary": "chrome-canary",
+            "org.chromium.chromium": "chromium",
+        ]
+        var defaultBrowserId = ""
+        if let probeURL = URL(string: "https://example.com"),
+           let appURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL),
+           let bid = Bundle(url: appURL)?.bundleIdentifier?.lowercased() {
+            defaultBrowserId = bundleToId[bid] ?? ""
+        }
+        var runningBrowserIds = Set<String>()
+        for app in NSWorkspace.shared.runningApplications {
+            if let bid = app.bundleIdentifier?.lowercased(), let mapped = bundleToId[bid] {
+                runningBrowserIds.insert(mapped)
+            }
+        }
 
         for spec in supportedBrowsers {
             let rootURL = home.appendingPathComponent(spec.relativeRoot)
@@ -310,19 +733,35 @@ final class ChromeSessionImporter {
             }
 
             var candidateDirs = Array(infoCache.keys)
+            if let entries = try? fm.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                for entry in entries {
+                    let cname = entry.lastPathComponent
+                    if cname == "Guest Profile" || cname == "System Profile" || cname == "Snapshots" { continue }
+                    if candidateDirs.contains(cname) { continue }
+                    if cname == "Default" || cname.hasPrefix("Profile ") {
+                        if resolveCookiesDB(rootURL: rootURL, profileDir: cname) != nil {
+                            candidateDirs.append(cname)
+                        }
+                    }
+                }
+            }
             if candidateDirs.isEmpty {
                 candidateDirs = ["Default"]
             }
 
             for dir in candidateDirs {
-                guard resolveCookiesDB(rootURL: rootURL, profileDir: dir) != nil else { continue }
+                guard let dbURL = resolveCookiesDB(rootURL: rootURL, profileDir: dir) else { continue }
                 let meta = infoCache[dir] ?? [:]
                 let rawName = (meta["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let gaiaName = (meta["gaia_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let email = (meta["user_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let primaryEmail = (meta["user_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let emails = readProfileEmails(rootURL: rootURL, profileDir: dir, primaryEmail: primaryEmail)
+                let email = !primaryEmail.isEmpty ? primaryEmail : (emails.first ?? "")
                 let displayName = !gaiaName.isEmpty ? gaiaName : (!rawName.isEmpty ? rawName : dir)
                 let activeTime = (meta["active_time"] as? NSNumber)?.doubleValue ?? 0
-                results.append([
+                let cMtime = cookiesMtime(browserId: spec.id, profileDir: dir)
+                let cMeta = inspectCookieMetadata(dbURL: dbURL)
+                var row: [String: Any] = [
                     "id": "\(spec.id)::\(dir)",
                     "browser_id": spec.id,
                     "browser": spec.label,
@@ -330,38 +769,30 @@ final class ChromeSessionImporter {
                     "name": displayName,
                     "profile_label": rawName.isEmpty ? dir : rawName,
                     "email": email,
+                    "emails": emails,
                     "active_time": activeTime,
-                ])
+                    "cookies_mtime": cMtime,
+                    "is_default_browser": (!defaultBrowserId.isEmpty && spec.id == defaultBrowserId),
+                    "is_running": runningBrowserIds.contains(spec.id),
+                ]
+                for (k, v) in cMeta { row[k] = v }
+                results.append(row)
             }
         }
 
-        var defaultBrowserId = ""
-        if let probeURL = URL(string: "https://example.com"),
-           let appURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL),
-           let bid = Bundle(url: appURL)?.bundleIdentifier?.lowercased() {
-            let map: [String: String] = [
-                "com.google.chrome": "chrome",
-                "com.vivaldi.vivaldi": "vivaldi",
-                "company.thebrowser.browser": "arc",
-                "company.thebrowser.dia": "dia",
-                "com.brave.browser": "brave",
-                "com.microsoft.edgemac": "edge",
-                "com.operasoftware.opera": "opera",
-                "com.google.chrome.canary": "chrome-canary",
-                "org.chromium.chromium": "chromium",
-            ]
-            defaultBrowserId = map[bid] ?? ""
-        }
-
         results.sort { a, b in
-            let aId = (a["browser_id"] as? String) ?? ""
-            let bId = (b["browser_id"] as? String) ?? ""
-            let aDef = !defaultBrowserId.isEmpty && aId == defaultBrowserId
-            let bDef = !defaultBrowserId.isEmpty && bId == defaultBrowserId
+            let aCnt = (a["active_cookies"] as? Int) ?? 0
+            let bCnt = (b["active_cookies"] as? Int) ?? 0
+            let aHas = aCnt > 0
+            let bHas = bCnt > 0
+            if aHas != bHas { return aHas }
+            let aDef = ((a["is_default_browser"] as? Bool) ?? false) && aHas
+            let bDef = ((b["is_default_browser"] as? Bool) ?? false) && bHas
             if aDef != bDef { return aDef }
-            let aChrome = aId == "chrome"
-            let bChrome = bId == "chrome"
-            if aChrome != bChrome { return aChrome }
+            let aMtime = (a["cookies_mtime"] as? Double) ?? 0
+            let bMtime = (b["cookies_mtime"] as? Double) ?? 0
+            if abs(aMtime - bMtime) > 1.0 { return aMtime > bMtime }
+            if aCnt != bCnt { return aCnt > bCnt }
             let aTime = (a["active_time"] as? Double) ?? 0
             let bTime = (b["active_time"] as? Double) ?? 0
             if aTime != bTime { return aTime > bTime }
@@ -503,18 +934,27 @@ final class ChromeSessionImporter {
         let spec = supportedBrowsers.first(where: { $0.id == browserId }) ?? supportedBrowsers[0]
         let rootURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(spec.relativeRoot)
         let targetDir = profileDir.isEmpty ? "Default" : profileDir
-        guard let dbURL = resolveCookiesDB(rootURL: rootURL, profileDir: targetDir),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: dbURL.path),
-              let modDate = attrs[.modificationDate] as? Date else {
+        guard let dbURL = resolveCookiesDB(rootURL: rootURL, profileDir: targetDir) else {
             return 0
         }
-        return modDate.timeIntervalSince1970
+        var latest: Double = 0
+        let fm = FileManager.default
+        for path in [dbURL.path, dbURL.path + "-wal"] {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let modDate = attrs[.modificationDate] as? Date {
+                latest = max(latest, modDate.timeIntervalSince1970)
+            }
+        }
+        return latest
     }
 
     static func importCookies(
         browserId: String,
         profileDir: String,
         domains: [String]?,
+        targetStore: WKWebsiteDataStore = .default(),
+        targetProfileId: String = "default",
+        clearBeforeImport: Bool = false,
         completion: @escaping ([String: Any]) -> Void
     ) {
         let profiles = listProfiles()
@@ -549,6 +989,9 @@ final class ChromeSessionImporter {
         })
         let profileName = (profileMeta?["name"] as? String) ?? targetDir
         let profileEmail = (profileMeta?["email"] as? String) ?? ""
+        let profileEmails = (profileMeta?["emails"] as? [String]) ?? (profileEmail.isEmpty ? [] : [profileEmail])
+        let profileGmailSlots = (profileMeta?["gmail_slots"] as? Int) ?? 0
+        let profileXMulti = (profileMeta?["x_multi_account"] as? Bool) ?? false
         let domainFilters = (domains ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -709,7 +1152,7 @@ final class ChromeSessionImporter {
                 }
 
                 DispatchQueue.main.async {
-                    let store = WKWebsiteDataStore.default().httpCookieStore
+                    let store = targetStore.httpCookieStore
                     let batchSize = 64
                     func injectBatch(start: Int) {
                         if start >= cookiesToSet.count {
@@ -723,7 +1166,11 @@ final class ChromeSessionImporter {
                                 "profile_dir": targetDir,
                                 "profile_name": profileName,
                                 "email": profileEmail,
+                                "emails": profileEmails,
+                                "gmail_slots": profileGmailSlots,
+                                "x_multi_account": profileXMulti,
                                 "cookies_mtime": sourceMtime,
+                                "target_profile_id": targetProfileId,
                             ])
                             return
                         }
@@ -739,7 +1186,20 @@ final class ChromeSessionImporter {
                             injectBatch(start: end)
                         }
                     }
-                    injectBatch(start: 0)
+                    if clearBeforeImport && domainFilters.isEmpty {
+                        let clearTypes: Set<String> = [
+                            WKWebsiteDataTypeCookies,
+                            WKWebsiteDataTypeServiceWorkerRegistrations,
+                            WKWebsiteDataTypeFetchCache,
+                            WKWebsiteDataTypeDiskCache,
+                            WKWebsiteDataTypeMemoryCache,
+                        ]
+                        targetStore.removeData(ofTypes: clearTypes, modifiedSince: Date.distantPast) {
+                            injectBatch(start: 0)
+                        }
+                    } else {
+                        injectBatch(start: 0)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -749,16 +1209,15 @@ final class ChromeSessionImporter {
         }
     }
 
-    static func clearAllSessions(completion: @escaping ([String: Any]) -> Void) {
+    static func clearAllSessions(targetStore: WKWebsiteDataStore = .default(), completion: @escaping ([String: Any]) -> Void) {
         DispatchQueue.main.async {
-            let store = WKWebsiteDataStore.default()
             let types: Set<String> = [
                 WKWebsiteDataTypeCookies,
                 WKWebsiteDataTypeLocalStorage,
                 WKWebsiteDataTypeSessionStorage,
                 WKWebsiteDataTypeIndexedDBDatabases,
             ]
-            store.removeData(ofTypes: types, modifiedSince: Date.distantPast) {
+            targetStore.removeData(ofTypes: types, modifiedSince: Date.distantPast) {
                 completion(["ok": true])
             }
         }
@@ -1199,6 +1658,989 @@ final class BrowserExtensionsManager {
     }
 }
 
+// MARK: - Native WebKit Web Extensions (`WKWebExtensionController`, macOS 15.4+ — Proton Pass & MV3)
+
+@available(macOS 15.4, *)
+@MainActor
+final class WebExtTabAdapter: NSObject, WKWebExtensionTab {
+    weak var browser: NativeRealBrowserController?
+    weak var tab: RealBrowserTab?
+    weak var windowAdapter: WebExtWindowAdapter?
+
+    init(browser: NativeRealBrowserController, tab: RealBrowserTab, windowAdapter: WebExtWindowAdapter) {
+        self.browser = browser
+        self.tab = tab
+        self.windowAdapter = windowAdapter
+        super.init()
+    }
+
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+        windowAdapter
+    }
+
+    func indexInWindow(for context: WKWebExtensionContext) -> Int {
+        guard let b = browser, let t = tab, let idx = b.tabs.firstIndex(where: { $0.id == t.id }) else {
+            return NSNotFound
+        }
+        return idx
+    }
+
+    func webView(for context: WKWebExtensionContext) -> WKWebView? {
+        tab?.webView
+    }
+
+    func title(for context: WKWebExtensionContext) -> String? {
+        guard let t = tab else { return nil }
+        if t.isBlankNewTab { return "New Tab" }
+        let live = t.webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let l = live, !l.isEmpty { return l }
+        return t.cachedTitle
+    }
+
+    func url(for context: WKWebExtensionContext) -> URL? {
+        guard let t = tab, !t.isBlankNewTab else { return nil }
+        if let u = t.webView.url, u.absoluteString != "about:blank", !u.absoluteString.contains("/__newtab") {
+            return u
+        }
+        if let p = t.pendingURL, !p.isEmpty {
+            return URL(string: p)
+        }
+        return nil
+    }
+
+    func pendingURL(for context: WKWebExtensionContext) -> URL? {
+        guard let p = tab?.pendingURL, !p.isEmpty else { return nil }
+        return URL(string: p)
+    }
+
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool {
+        guard let t = tab else { return true }
+        return !t.webView.isLoading
+    }
+
+    func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        guard let b = browser, let t = tab else {
+            completionHandler(nil)
+            return
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "webkit-extension" {
+            // Normal WKWebViews cannot navigate directly to webkit-extension:// URLs;
+            // open an extension-configured tab and swap cleanly.
+            let oldId = t.id
+            let wasActive = (b.activeTabId == oldId)
+            b.createTab(
+                initialURL: url.absoluteString,
+                makeActive: wasActive,
+                customConfiguration: context.webViewConfiguration,
+                profileId: t.profileId,
+                focusWebView: wasActive,
+                suppressAddressBarFocus: true
+            )
+            if b.tabs.count > 1 {
+                b.closeTab(id: oldId, stopLoading: true)
+            }
+            completionHandler(nil)
+            return
+        }
+        t.isBlankNewTab = false
+        t.pendingURL = nil
+        t.webView.load(URLRequest(url: url))
+        completionHandler(nil)
+    }
+
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        guard let t = tab else { completionHandler(nil); return }
+        if fromOrigin {
+            t.webView.reloadFromOrigin()
+        } else {
+            t.webView.reload()
+        }
+        completionHandler(nil)
+    }
+
+    func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        if let b = browser, let t = tab {
+            b.closeTab(id: t.id, stopLoading: true)
+        }
+        completionHandler(nil)
+    }
+
+    func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        if let b = browser, let t = tab {
+            b.activateTab(id: t.id, focusWebView: !t.isBlankNewTab)
+        }
+        completionHandler(nil)
+    }
+}
+
+@available(macOS 15.4, *)
+@MainActor
+final class WebExtWindowAdapter: NSObject, WKWebExtensionWindow {
+    weak var browser: NativeRealBrowserController?
+    weak var manager: NativeWebExtensionsManager?
+
+    init(browser: NativeRealBrowserController, manager: NativeWebExtensionsManager) {
+        self.browser = browser
+        self.manager = manager
+        super.init()
+    }
+
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
+        guard let b = browser, let m = manager else { return [] }
+        return b.tabs.map { m.adapter(for: $0) }
+    }
+
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+        guard let b = browser, let m = manager, let cur = b.activeTab else { return nil }
+        return m.adapter(for: cur)
+    }
+
+    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType {
+        .normal
+    }
+
+    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+        if let win = browser?.containerView.window, win.styleMask.contains(.fullScreen) {
+            return .fullscreen
+        }
+        return .normal
+    }
+
+    func isPrivate(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func frame(for context: WKWebExtensionContext) -> CGRect {
+        browser?.containerView.window?.frame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+    }
+}
+
+@available(macOS 15.4, *)
+@MainActor
+final class NativeWebExtensionsManager: NSObject, WKWebExtensionControllerDelegate, NSPopoverDelegate {
+    nonisolated static let protonPassChromeId = "ghmbeldphafepmbegfdlkpapadhbakde"
+    nonisolated static let shimVersion = 2
+
+    struct DiscoveredExtension {
+        let id: String
+        let name: String
+        let version: String
+        let description: String
+        let sourceDir: URL
+        let sourceBrowser: String
+        let isProtonPass: Bool
+    }
+
+    let controller: WKWebExtensionController
+    weak var browser: NativeRealBrowserController?
+    private(set) var windowAdapter: WebExtWindowAdapter!
+
+    private let stagedRootURL: URL
+    private let unpackedRootURL: URL
+    private let enabledIdsKey = "SpareMonitorWebExtEnabledIdsV1"
+    private let customPathsKey = "SpareMonitorWebExtCustomPathsV1"
+
+    private var discovered: [String: DiscoveredExtension] = [:]
+    private var loadedContexts: [String: WKWebExtensionContext] = [:]
+    private var loadingIds: Set<String> = []
+    private var loadErrors: [String: String] = [:]
+    private var iconDataURLCache: [String: String] = [:]
+    private var badgeTextCache: [String: String] = [:]
+    private var activePopover: NSPopover?
+    private var activePopoverExtId: String?
+
+    var onChanged: (() -> Void)?
+    var onRequestPopoverAnchor: (() -> (hostView: NSView, fallbackContainer: NSView)?)?
+
+    init(browser: NativeRealBrowserController) {
+        self.browser = browser
+        let cfg = WKWebExtensionController.Configuration.default()
+        self.controller = WKWebExtensionController(configuration: cfg)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let base = home.appendingPathComponent(".mindboard/web-extensions", isDirectory: true)
+        self.stagedRootURL = base.appendingPathComponent("staged", isDirectory: true)
+        self.unpackedRootURL = base.appendingPathComponent("unpacked", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stagedRootURL, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: unpackedRootURL, withIntermediateDirectories: true)
+        super.init()
+        self.windowAdapter = WebExtWindowAdapter(browser: browser, manager: self)
+        self.controller.delegate = self
+    }
+
+    func adapter(for tab: RealBrowserTab) -> WebExtTabAdapter {
+        if let existing = tab.webExtTabAdapterStorage as? WebExtTabAdapter {
+            return existing
+        }
+        let created = WebExtTabAdapter(browser: browser!, tab: tab, windowAdapter: windowAdapter)
+        tab.webExtTabAdapterStorage = created
+        return created
+    }
+
+    var isProtonPassLoaded: Bool {
+        loadedContexts[Self.protonPassChromeId] != nil
+    }
+
+    private var enabledMap: [String: Bool] {
+        get { (UserDefaults.standard.dictionary(forKey: enabledIdsKey) as? [String: Bool]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: enabledIdsKey) }
+    }
+
+    private var customPaths: [String: String] {
+        get { (UserDefaults.standard.dictionary(forKey: customPathsKey) as? [String: String]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: customPathsKey) }
+    }
+
+    func bootstrap() {
+        controller.didOpenWindow(windowAdapter)
+        controller.didFocusWindow(windowAdapter)
+        refreshDiscovery(autoLoadEnabled: true)
+    }
+
+    func refreshDiscovery(autoLoadEnabled: Bool = true) {
+        let fm = FileManager.default
+        var found: [String: DiscoveredExtension] = [:]
+
+        // 1. Auto-discover Proton Pass from installed Chromium browsers (Chrome, Brave, Arc, Edge)
+        let appSupport = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let browserRoots: [(name: String, base: URL)] = [
+            ("Chrome", appSupport.appendingPathComponent("Google/Chrome", isDirectory: true)),
+            ("Brave", appSupport.appendingPathComponent("BraveSoftware/Brave-Browser", isDirectory: true)),
+            ("Arc", appSupport.appendingPathComponent("Arc/User Data", isDirectory: true)),
+            ("Edge", appSupport.appendingPathComponent("Microsoft Edge", isDirectory: true)),
+        ]
+        var bestProton: (ver: String, ext: DiscoveredExtension)? = nil
+        for br in browserRoots {
+            guard fm.fileExists(atPath: br.base.path) else { continue }
+            var profileDirs: [URL] = [br.base.appendingPathComponent("Default", isDirectory: true)]
+            if let subs = try? fm.contentsOfDirectory(at: br.base, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                for s in subs where s.lastPathComponent.hasPrefix("Profile ") {
+                    profileDirs.append(s)
+                }
+            }
+            for prof in profileDirs {
+                let extRoot = prof.appendingPathComponent("Extensions/\(Self.protonPassChromeId)", isDirectory: true)
+                guard let versions = try? fm.contentsOfDirectory(at: extRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]),
+                      !versions.isEmpty else { continue }
+                let sorted = versions.sorted {
+                    $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending
+                }
+                for vDir in sorted {
+                    let manifestURL = vDir.appendingPathComponent("manifest.json")
+                    guard let meta = readManifestMeta(at: manifestURL) else { continue }
+                    let candidate = DiscoveredExtension(
+                        id: Self.protonPassChromeId,
+                        name: meta.name.isEmpty ? "Proton Pass" : meta.name,
+                        version: meta.version,
+                        description: meta.description,
+                        sourceDir: vDir,
+                        sourceBrowser: br.name,
+                        isProtonPass: true
+                    )
+                    if bestProton == nil || candidate.version.compare(bestProton!.ver, options: .numeric) == .orderedDescending {
+                        bestProton = (candidate.version, candidate)
+                    }
+                    break
+                }
+            }
+        }
+        if let p = bestProton?.ext {
+            found[p.id] = p
+        }
+
+        // 2. Scan ~/.mindboard/web-extensions/unpacked/
+        if let unpackedSubs = try? fm.contentsOfDirectory(at: unpackedRootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for dir in unpackedSubs {
+                let manifestURL = dir.appendingPathComponent("manifest.json")
+                guard let meta = readManifestMeta(at: manifestURL) else { continue }
+                let isPP = dir.lastPathComponent == Self.protonPassChromeId || meta.name.lowercased().contains("proton pass")
+                let extId = isPP ? Self.protonPassChromeId : sanitizeExtensionId(dir.lastPathComponent)
+                if found[extId] == nil {
+                    found[extId] = DiscoveredExtension(
+                        id: extId,
+                        name: meta.name.isEmpty ? dir.lastPathComponent : meta.name,
+                        version: meta.version,
+                        description: meta.description,
+                        sourceDir: dir,
+                        sourceBrowser: "Local Folder",
+                        isProtonPass: isPP
+                    )
+                }
+            }
+        }
+
+        // 3. Scan user-imported custom unpacked extension paths
+        for (extId, rawPath) in customPaths {
+            let dir = URL(fileURLWithPath: rawPath, isDirectory: true)
+            let manifestURL = dir.appendingPathComponent("manifest.json")
+            guard let meta = readManifestMeta(at: manifestURL) else { continue }
+            let isPP = extId == Self.protonPassChromeId || meta.name.lowercased().contains("proton pass")
+            found[extId] = DiscoveredExtension(
+                id: extId,
+                name: meta.name.isEmpty ? dir.lastPathComponent : meta.name,
+                version: meta.version,
+                description: meta.description,
+                sourceDir: dir,
+                sourceBrowser: "Custom",
+                isProtonPass: isPP
+            )
+        }
+
+        self.discovered = found
+
+        // Auto-enable Proton Pass on first discovery unless the user explicitly disabled it
+        if found[Self.protonPassChromeId] != nil {
+            var map = enabledMap
+            if map[Self.protonPassChromeId] == nil {
+                map[Self.protonPassChromeId] = true
+                enabledMap = map
+            }
+        }
+
+        if autoLoadEnabled {
+            let map = enabledMap
+            for (extId, ext) in found where map[extId] == true {
+                if loadedContexts[extId] == nil && !loadingIds.contains(extId) {
+                    loadExtension(ext)
+                }
+            }
+        }
+        onChanged?()
+    }
+
+    private func sanitizeExtensionId(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        let cleaned = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+        let s = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        return s.isEmpty ? "ext-\(abs(raw.hashValue))" : String(s.prefix(48))
+    }
+
+    private func readManifestMeta(at url: URL) -> (name: String, version: String, description: String, manifestVersion: Int)? {
+        guard let data = try? Data(contentsOf: url),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        let mv = (obj["manifest_version"] as? NSNumber)?.intValue ?? 0
+        guard mv >= 2 else { return nil }
+        let name = ((obj["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let ver = ((obj["version"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let desc = ((obj["description"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (name, ver, desc, mv)
+    }
+
+    nonisolated private static func webkitShimSource() -> String {
+        return """
+        (function() {
+          var noopEv = function() {
+            return {
+              addListener: function() {},
+              removeListener: function() {},
+              hasListener: function() { return false; },
+              hasListeners: function() { return false; }
+            };
+          };
+          var _b = (typeof browser !== 'undefined' && browser) ? browser : null;
+          var _c = (typeof chrome !== 'undefined' && chrome) ? chrome : null;
+          var list = [_b, _c];
+          for (var i = 0; i < list.length; i++) {
+            var ns = list[i];
+            if (!ns || !ns.runtime) continue;
+            if (!ns.runtime.onUpdateAvailable) {
+              try { Object.defineProperty(ns.runtime, 'onUpdateAvailable', { value: noopEv(), configurable: true }); } catch (_) {}
+            }
+            if (!ns.runtime.onRestartRequired) {
+              try { Object.defineProperty(ns.runtime, 'onRestartRequired', { value: noopEv(), configurable: true }); } catch (_) {}
+            }
+          }
+          if (_b) {
+            try { Object.defineProperty(globalThis, 'browser', { get: function() { return _b; }, set: function() {}, configurable: false }); } catch (_) {}
+          }
+          if (_c) {
+            try { Object.defineProperty(globalThis, 'chrome', { get: function() { return _c; }, set: function() {}, configurable: false }); } catch (_) {}
+          }
+        })();
+        """
+    }
+
+    /// Stages a WebKit-compatible copy of an unpacked Chrome/MV3 extension into ~/.mindboard/web-extensions/staged/<id>
+    nonisolated private static func stageExtension(_ ext: DiscoveredExtension, stagedRootURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let dest = stagedRootURL.appendingPathComponent(ext.id, isDirectory: true)
+        let metaURL = dest.appendingPathComponent(".sm_stage_meta.json")
+        if fm.fileExists(atPath: dest.path),
+           let mData = try? Data(contentsOf: metaURL),
+           let mObj = (try? JSONSerialization.jsonObject(with: mData)) as? [String: Any],
+           (mObj["source"] as? String) == ext.sourceDir.path,
+           (mObj["version"] as? String) == ext.version,
+           (mObj["shim_version"] as? Int) == Self.shimVersion {
+            return dest
+        }
+
+        if fm.fileExists(atPath: dest.path) {
+            try fm.removeItem(at: dest)
+        }
+        try fm.copyItem(at: ext.sourceDir, to: dest)
+
+        // Write WebKit compatibility shim
+        let shimFileName = "_sm_webkit_shim.js"
+        try Self.webkitShimSource().write(to: dest.appendingPathComponent(shimFileName), atomically: true, encoding: .utf8)
+
+        // Patch manifest.json for WebKit MV3 compatibility
+        let manifestURL = dest.appendingPathComponent("manifest.json")
+        if let mData = try? Data(contentsOf: manifestURL),
+           var manifest = (try? JSONSerialization.jsonObject(with: mData)) as? [String: Any] {
+            if var bg = manifest["background"] as? [String: Any] {
+                if let sw = bg["service_worker"] as? String, !sw.isEmpty {
+                    manifest["background"] = [
+                        "scripts": [shimFileName, sw],
+                        "persistent": false,
+                    ]
+                } else if var scripts = bg["scripts"] as? [String] {
+                    if !scripts.contains(shimFileName) {
+                        scripts.insert(shimFileName, at: 0)
+                    }
+                    bg["scripts"] = scripts
+                    let mv = (manifest["manifest_version"] as? NSNumber)?.intValue ?? 3
+                    if mv >= 3 {
+                        bg["persistent"] = false
+                    }
+                    manifest["background"] = bg
+                }
+            }
+            if var csList = manifest["content_scripts"] as? [[String: Any]] {
+                for i in 0..<csList.count {
+                    let world = ((csList[i]["world"] as? String) ?? "").uppercased()
+                    if world == "MAIN" { continue }
+                    if var jsArr = csList[i]["js"] as? [String], !jsArr.contains(shimFileName) {
+                        jsArr.insert(shimFileName, at: 0)
+                        csList[i]["js"] = jsArr
+                    }
+                }
+                manifest["content_scripts"] = csList
+            }
+            let outData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted])
+            try outData.write(to: manifestURL)
+        }
+
+        // Inject shim into top-level extension HTML pages (popup.html, settings.html, onboarding.html, dropdown.html, toast.html)
+        if let items = try? fm.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for file in items where file.pathExtension.lowercased() == "html" {
+                guard var html = try? String(contentsOf: file, encoding: .utf8),
+                      !html.contains(shimFileName) else { continue }
+                let tag = "<script src=\"\(shimFileName)\"></script>"
+                if let r = html.range(of: "<head>", options: [.caseInsensitive]) {
+                    html.replaceSubrange(r, with: "<head>\(tag)")
+                    try? html.write(to: file, atomically: true, encoding: .utf8)
+                }
+            }
+        }
+
+        let stageMeta: [String: Any] = [
+            "source": ext.sourceDir.path,
+            "version": ext.version,
+            "shim_version": Self.shimVersion,
+        ]
+        if let metaData = try? JSONSerialization.data(withJSONObject: stageMeta, options: [.prettyPrinted]) {
+            try? metaData.write(to: metaURL)
+        }
+        return dest
+    }
+
+    private func loadExtension(_ ext: DiscoveredExtension) {
+        guard loadedContexts[ext.id] == nil, !loadingIds.contains(ext.id) else { return }
+        loadingIds.insert(ext.id)
+        loadErrors.removeValue(forKey: ext.id)
+        let extCopy = ext
+        let stageRoot = self.stagedRootURL
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            do {
+                let stagedURL = try NativeWebExtensionsManager.stageExtension(extCopy, stagedRootURL: stageRoot)
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    defer { self.loadingIds.remove(extCopy.id) }
+                    do {
+                        let wkExt = try await WKWebExtension(resourceBaseURL: stagedURL)
+                        let ctx = WKWebExtensionContext(for: wkExt)
+                        ctx.uniqueIdentifier = extCopy.id
+                        ctx.isInspectable = true
+                        for perm in wkExt.requestedPermissions {
+                            ctx.setPermissionStatus(.grantedExplicitly, for: perm)
+                        }
+                        for mp in wkExt.allRequestedMatchPatterns {
+                            ctx.setPermissionStatus(.grantedExplicitly, for: mp)
+                        }
+                        if let allUrls = try? WKWebExtension.MatchPattern(string: "<all_urls>") {
+                            ctx.setPermissionStatus(.grantedExplicitly, for: allUrls)
+                        }
+                        try self.controller.load(ctx)
+                        self.loadedContexts[extCopy.id] = ctx
+                        self.cacheIcon(for: extCopy.id, context: ctx, tab: self.browser?.activeTab)
+                        // Re-attach user scripts so account.proton.me auth bridge activates immediately
+                        self.browser?.applyExtensionsToAllTabs(reloadActive: false)
+                        self.onChanged?()
+                    } catch {
+                        self.loadErrors[extCopy.id] = error.localizedDescription
+                        self.onChanged?()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.loadingIds.remove(extCopy.id)
+                    self.loadErrors[extCopy.id] = error.localizedDescription
+                    self.onChanged?()
+                }
+            }
+        }
+    }
+
+    func setExtensionEnabled(id: String, enabled: Bool) {
+        var map = enabledMap
+        map[id] = enabled
+        enabledMap = map
+        if enabled {
+            if let ext = discovered[id] {
+                loadExtension(ext)
+            } else {
+                refreshDiscovery(autoLoadEnabled: true)
+            }
+        } else {
+            if activePopoverExtId == id {
+                activePopover?.performClose(nil)
+                activePopover = nil
+                activePopoverExtId = nil
+            }
+            if let ctx = loadedContexts.removeValue(forKey: id) {
+                try? controller.unload(ctx)
+            }
+            badgeTextCache.removeValue(forKey: id)
+            browser?.applyExtensionsToAllTabs(reloadActive: false)
+            onChanged?()
+        }
+    }
+
+    func importUnpackedExtensionWithPanel(hostWindow: NSWindow?, completion: @escaping ([String: Any]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Unpacked Web Extension Folder"
+        panel.message = "Select an unpacked extension folder containing manifest.json (Chrome / MV3 / Proton Pass)."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard let self = self else { return }
+            guard resp == .OK, let dirURL = panel.url else {
+                completion(["ok": false, "cancelled": true])
+                return
+            }
+            let manifestURL = dirURL.appendingPathComponent("manifest.json")
+            guard let meta = self.readManifestMeta(at: manifestURL) else {
+                completion(["ok": false, "error": "No valid manifest.json found in \(dirURL.lastPathComponent)"])
+                return
+            }
+            let isPP = dirURL.path.contains(Self.protonPassChromeId) || meta.name.lowercased().contains("proton pass")
+            let extId = isPP ? Self.protonPassChromeId : self.sanitizeExtensionId(dirURL.lastPathComponent)
+            var paths = self.customPaths
+            paths[extId] = dirURL.path
+            self.customPaths = paths
+            var map = self.enabledMap
+            map[extId] = true
+            self.enabledMap = map
+            if let old = self.loadedContexts.removeValue(forKey: extId) {
+                try? self.controller.unload(old)
+            }
+            self.refreshDiscovery(autoLoadEnabled: true)
+            completion(["ok": true, "id": extId, "name": meta.name])
+        }
+        if let win = hostWindow {
+            panel.beginSheetModal(for: win, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    private func pngDataURL(from image: NSImage?) -> String? {
+        guard let img = image else { return nil }
+        let targetSize = NSSize(width: 32, height: 32)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(targetSize.width),
+            pixelsHigh: Int(targetSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let bitmap = rep else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        img.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .sourceOver, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        return "data:image/png;base64,\(png.base64EncodedString())"
+    }
+
+    private func cacheIcon(for extId: String, context: WKWebExtensionContext, tab: RealBrowserTab?) {
+        let tabAdapter = tab.map { adapter(for: $0) }
+        let action = context.action(for: tabAdapter)
+        let img = action?.icon(for: CGSize(width: 32, height: 32))
+            ?? context.webExtension.actionIcon(for: CGSize(width: 32, height: 32))
+            ?? context.webExtension.icon(for: CGSize(width: 32, height: 32))
+        if let dataURL = pngDataURL(from: img) {
+            iconDataURLCache[extId] = dataURL
+        }
+        if let badge = action?.badgeText {
+            badgeTextCache[extId] = badge
+        }
+    }
+
+    /// Lightweight bridge active ONLY on account.proton.me & pass.proton.me so Proton's
+    /// "Sign in with Proton" fork handshake connects seamlessly to the loaded Proton Pass extension.
+    func makeProtonAuthBridgeScript() -> WKUserScript? {
+        guard isProtonPassLoaded else { return nil }
+        let ppId = Self.protonPassChromeId
+        let src = """
+        (function() {
+          try {
+            var h = String((window.location && window.location.hostname) || '').toLowerCase();
+            if (h !== 'account.proton.me' && h !== 'pass.proton.me') return;
+          } catch (_) { return; }
+          var PP_ID = '\(ppId)';
+          var PP_TYPES = {
+            'pass-installed': 1,
+            'pass-account-probe': 1,
+            'fork': 1,
+            'auth-ext': 1,
+            'pass-onboarding': 1
+          };
+          var br = (typeof window.browser !== 'undefined' && window.browser && window.browser.runtime && window.browser.runtime.sendMessage)
+            ? window.browser.runtime
+            : null;
+          if (!br) return;
+          var origSend = br.sendMessage.bind(br);
+          function rewriteId(extId, msg) {
+            if (msg && typeof msg === 'object' && PP_TYPES[msg.type]) return PP_ID;
+            if (typeof extId === 'string' && extId.toLowerCase().indexOf('proton') >= 0) return PP_ID;
+            return extId || PP_ID;
+          }
+          try {
+            Object.defineProperty(br, 'sendMessage', {
+              value: function(extId, msg, opts) {
+                if (typeof extId === 'string') {
+                  var target = rewriteId(extId, msg);
+                  return arguments.length >= 3 ? origSend(target, msg, opts) : origSend(target, msg);
+                }
+                return origSend.apply(br, arguments);
+              },
+              configurable: true,
+              writable: true
+            });
+          } catch (_) {}
+          if (!window.chrome) {
+            try { window.chrome = {}; } catch (_) {}
+          }
+          if (window.chrome && !window.chrome.runtime) {
+            window.chrome.runtime = {
+              lastError: undefined,
+              sendMessage: function(extId, msg, opts, cb) {
+                var callback = null;
+                var message = msg;
+                var target = PP_ID;
+                if (typeof extId === 'string') {
+                  target = rewriteId(extId, msg);
+                  if (typeof opts === 'function') { callback = opts; }
+                  else if (typeof cb === 'function') { callback = cb; }
+                } else {
+                  message = extId;
+                  if (typeof msg === 'function') { callback = msg; }
+                  else if (typeof opts === 'function') { callback = opts; }
+                }
+                var p = origSend(target, message);
+                if (callback) {
+                  p.then(function(res) {
+                    window.chrome.runtime.lastError = undefined;
+                    try { callback(res); } catch (_) {}
+                  }, function(err) {
+                    window.chrome.runtime.lastError = { message: String(err && err.message || err || 'Extension error') };
+                    try { callback(undefined); } catch (_) {}
+                  });
+                  return;
+                }
+                return p;
+              }
+            };
+          }
+        })();
+        """
+        return WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
+    func toggleActionPopup(id: String, domRect: [String: Double]?) {
+        guard let ctx = loadedContexts[id] else {
+            if let ext = discovered[id] {
+                setExtensionEnabled(id: id, enabled: true)
+                _ = ext
+            }
+            return
+        }
+        if let pop = activePopover, pop.isShown, activePopoverExtId == id {
+            pop.performClose(nil)
+            activePopover = nil
+            activePopoverExtId = nil
+            return
+        }
+        activePopover?.performClose(nil)
+        activePopover = nil
+        activePopoverExtId = nil
+
+        let curTabAdapter = browser?.activeTab.map { adapter(for: $0) }
+        guard let action = ctx.action(for: curTabAdapter) else { return }
+        if !action.presentsPopup {
+            ctx.performAction(for: curTabAdapter)
+            return
+        }
+        presentPopover(for: action, extId: id, domRect: domRect)
+    }
+
+    func openExtensionOptions(id: String) {
+        guard let ctx = loadedContexts[id], let b = browser else { return }
+        let targetURL = ctx.optionsPageURL ?? ctx.baseURL.appendingPathComponent("settings.html")
+        activePopover?.performClose(nil)
+        b.createTab(
+            initialURL: targetURL.absoluteString,
+            makeActive: true,
+            customConfiguration: ctx.webViewConfiguration,
+            focusWebView: true,
+            suppressAddressBarFocus: true
+        )
+    }
+
+    private func presentPopover(for action: WKWebExtension.Action, extId: String, domRect: [String: Double]?) {
+        guard let popover = action.popupPopover,
+              let anchorCtx = onRequestPopoverAnchor?() else { return }
+        let hostView = anchorCtx.hostView
+        let fallback = anchorCtx.fallbackContainer
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+
+        let anchorRect: NSRect
+        if let r = domRect,
+           let x = r["x"], let y = r["y"], let w = r["width"], let h = r["height"],
+           w > 2, h > 2 {
+            let flippedY = Double(hostView.bounds.height) - (y + h)
+            let clampedX = min(max(8.0, x), max(8.0, Double(hostView.bounds.width) - w - 8.0))
+            let clampedY = min(max(8.0, flippedY), max(8.0, Double(hostView.bounds.height) - h - 8.0))
+            anchorRect = NSRect(x: clampedX, y: clampedY, width: w, height: h)
+        } else {
+            let f = fallback.frame
+            anchorRect = NSRect(x: max(12, f.maxX - 110), y: min(hostView.bounds.height - 32, f.maxY + 4), width: 28, height: 24)
+        }
+
+        activePopover = popover
+        activePopoverExtId = extId
+        popover.show(relativeTo: anchorRect, of: hostView, preferredEdge: .minY)
+        if let popWV = action.popupWebView {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                popWV.window?.makeKey()
+                popWV.window?.makeFirstResponder(popWV)
+            }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let pop = notification.object as? NSPopover, pop === activePopover {
+            activePopover = nil
+            activePopoverExtId = nil
+        }
+    }
+
+    // MARK: Tab Lifecycle Notifications
+
+    func notifyTabOpened(_ tab: RealBrowserTab) {
+        controller.didOpenTab(adapter(for: tab))
+    }
+
+    func notifyTabClosed(_ tab: RealBrowserTab) {
+        controller.didCloseTab(adapter(for: tab), windowIsClosing: false)
+    }
+
+    func notifyTabActivated(_ tab: RealBrowserTab, previous: RealBrowserTab?) {
+        controller.didActivateTab(adapter(for: tab), previousActiveTab: previous.map { adapter(for: $0) })
+        for (extId, ctx) in loadedContexts {
+            cacheIcon(for: extId, context: ctx, tab: tab)
+        }
+    }
+
+    func notifyTabPropertiesChanged(_ props: WKWebExtension.TabChangedProperties, for tab: RealBrowserTab) {
+        controller.didChangeTabProperties(props, for: adapter(for: tab))
+    }
+
+    func handleKeyEvent(_ event: NSEvent) -> Bool {
+        for ctx in loadedContexts.values {
+            if ctx.performCommand(for: event) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func statusPayloads() -> [[String: Any]] {
+        let map = enabledMap
+        let sorted = discovered.values.sorted { a, b in
+            if a.isProtonPass != b.isProtonPass { return a.isProtonPass }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        return sorted.map { ext in
+            let ctx = loadedContexts[ext.id]
+            let isLoaded = (ctx != nil)
+            let isEnabled = (map[ext.id] == true)
+            let badge = badgeTextCache[ext.id] ?? ""
+            var item: [String: Any] = [
+                "id": ext.id,
+                "name": ext.isProtonPass ? "Proton Pass" : ext.name,
+                "full_name": ext.name,
+                "version": ext.version,
+                "description": ext.description,
+                "source_browser": ext.sourceBrowser,
+                "is_proton_pass": ext.isProtonPass,
+                "enabled": isEnabled,
+                "loaded": isLoaded,
+                "loading": loadingIds.contains(ext.id),
+                "badge_text": badge,
+                "has_options": ctx?.webExtension.hasOptionsPage ?? false,
+            ]
+            if let icon = iconDataURLCache[ext.id] {
+                item["icon_data_url"] = icon
+            }
+            if let err = loadErrors[ext.id], !err.isEmpty {
+                item["error"] = err
+            }
+            return item
+        }
+    }
+
+    // MARK: WKWebExtensionControllerDelegate
+
+    func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
+        [windowAdapter]
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+        windowAdapter
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openNewTabUsing configuration: WKWebExtension.TabConfiguration,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void
+    ) {
+        guard let b = browser else {
+            completionHandler(nil, nil)
+            return
+        }
+        let urlStr = configuration.url?.absoluteString
+        let isExtURL = (configuration.url?.scheme?.lowercased() == "webkit-extension")
+        let shouldActivate = configuration.shouldBeActive
+        activePopover?.performClose(nil)
+        let created = b.createTab(
+            initialURL: urlStr,
+            makeActive: shouldActivate,
+            customConfiguration: isExtURL ? extensionContext.webViewConfiguration : nil,
+            focusWebView: shouldActivate,
+            suppressAddressBarFocus: true
+        )
+        completionHandler(adapter(for: created), nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void
+    ) {
+        guard let b = browser else {
+            completionHandler(nil, nil)
+            return
+        }
+        activePopover?.performClose(nil)
+        for u in configuration.tabURLs {
+            let isExtURL = (u.scheme?.lowercased() == "webkit-extension")
+            b.createTab(
+                initialURL: u.absoluteString,
+                makeActive: true,
+                customConfiguration: isExtURL ? extensionContext.webViewConfiguration : nil,
+                focusWebView: true,
+                suppressAddressBarFocus: true
+            )
+        }
+        completionHandler(windowAdapter, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openOptionsPageFor extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        openExtensionOptions(id: extensionContext.uniqueIdentifier)
+        completionHandler(nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissions permissions: Set<WKWebExtension.Permission>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void
+    ) {
+        completionHandler(permissions, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissionMatchPatterns matchPatterns: Set<WKWebExtension.MatchPattern>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void
+    ) {
+        completionHandler(matchPatterns, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissionToAccess urls: Set<URL>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<URL>, Date?) -> Void
+    ) {
+        completionHandler(urls, nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, didUpdate action: WKWebExtension.Action, forExtensionContext context: WKWebExtensionContext) {
+        let extId = context.uniqueIdentifier
+        badgeTextCache[extId] = action.badgeText
+        if let img = action.icon(for: CGSize(width: 32, height: 32)), let dataURL = pngDataURL(from: img) {
+            iconDataURLCache[extId] = dataURL
+        }
+        onChanged?()
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        presentActionPopup action: WKWebExtension.Action,
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        presentPopover(for: action, extId: context.uniqueIdentifier, domRect: nil)
+        completionHandler(nil)
+    }
+}
+
 // MARK: - Native macOS WebKit Download Manager (`WKDownloadDelegate` + Finder 1:1 Reveal)
 
 final class NativeDownloadManager: NSObject, WKDownloadDelegate {
@@ -1614,16 +3056,26 @@ final class NativeDownloadManager: NSObject, WKDownloadDelegate {
 final class RealBrowserTab {
     let id: String
     let webView: WKWebView
+    let profileId: String
     var openerTabId: String?
     var isBlankNewTab: Bool
     var pendingURL: String?
     var cachedTitle: String? = nil
     var hasCommittedNavigation: Bool = false
     var observations: [NSKeyValueObservation] = []
+    var webExtTabAdapterStorage: AnyObject? = nil
 
-    init(id: String, webView: WKWebView, openerTabId: String? = nil, isBlankNewTab: Bool = false, pendingURL: String? = nil) {
+    init(
+        id: String,
+        webView: WKWebView,
+        profileId: String = "default",
+        openerTabId: String? = nil,
+        isBlankNewTab: Bool = false,
+        pendingURL: String? = nil
+    ) {
         self.id = id
         self.webView = webView
+        self.profileId = profileId.isEmpty ? "default" : profileId
         self.openerTabId = openerTabId
         self.isBlankNewTab = isBlankNewTab
         self.pendingURL = pendingURL
@@ -1958,14 +3410,22 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     let containerView: CutoutBrowserContainerView
     let copilotCursorView = CoPilotCursorOverlayView(frame: .zero)
     let extensions = BrowserExtensionsManager()
+    let profileStore = BrowserProfileStore()
+    private var webExtManagerStorage: AnyObject? = nil
+    @available(macOS 15.4, *)
+    var webExtManager: NativeWebExtensionsManager? {
+        webExtManagerStorage as? NativeWebExtensionsManager
+    }
     private let agentScriptSource: String
     private let agentContentWorld = WKContentWorld.world(name: "SpareMonitorAgent")
     private let safariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15"
     private let savedTabsKey = "MindboardRealBrowserTabsV1"
+    private let savedTabsV2Key = "MindboardRealBrowserTabsV2"
     private let savedActiveKey = "MindboardRealBrowserActiveUrlV1"
 
     private(set) var tabs: [RealBrowserTab] = []
     private(set) var activeTabId: String = ""
+    private(set) var activeProfileId: String = "default"
     private var nextTabNum: Int = 1
     var isVisibleOnCanvas: Bool = false
     var prefersDarkNewTab: Bool = true
@@ -2000,6 +3460,8 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     var onStateChanged: (([String: Any]) -> Void)?
     var onRequestFocusAddressBar: (() -> Void)?
     var onRequestFocusWebView: ((WKWebView) -> Void)?
+    var onWebExtensionsChanged: (() -> Void)?
+    var onRequestPopoverAnchor: (() -> (hostView: NSView, fallbackContainer: NSView)?)?
     weak var downloadManager: NativeDownloadManager?
 
     init(agentScriptSource: String) {
@@ -2018,6 +3480,80 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             self?.applyExtensionsToAllTabs(reloadActive: reloadActive)
         }
         self.extensions.compileRules(reloadActiveAfter: false)
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                let mgr = NativeWebExtensionsManager(browser: self)
+                mgr.onChanged = { [weak self] in
+                    self?.onWebExtensionsChanged?()
+                    self?.emitState()
+                }
+                mgr.onRequestPopoverAnchor = { [weak self] in
+                    self?.onRequestPopoverAnchor?()
+                }
+                self.webExtManagerStorage = mgr
+                mgr.bootstrap()
+            }
+        }
+    }
+
+    func pluginsStatusPayload() -> [String: Any] {
+        var out = extensions.statusPayload()
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                out["supports_web_extensions"] = true
+                out["web_extensions"] = self.webExtManager?.statusPayloads() ?? []
+            }
+        } else {
+            out["supports_web_extensions"] = false
+            out["web_extensions"] = []
+        }
+        return out
+    }
+
+    func toggleWebExtensionPopup(id: String, domRect: [String: Double]?) {
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.toggleActionPopup(id: id, domRect: domRect)
+            }
+        }
+    }
+
+    func setWebExtensionEnabled(id: String, enabled: Bool) {
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.setExtensionEnabled(id: id, enabled: enabled)
+            }
+        }
+    }
+
+    func openWebExtensionOptions(id: String) {
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.openExtensionOptions(id: id)
+            }
+        }
+    }
+
+    func refreshWebExtensions() {
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.refreshDiscovery(autoLoadEnabled: true)
+            }
+        }
+    }
+
+    func importWebExtension(hostWindow: NSWindow?, completion: @escaping ([String: Any]) -> Void) {
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                if let mgr = self.webExtManager {
+                    mgr.importUnpackedExtensionWithPanel(hostWindow: hostWindow, completion: completion)
+                } else {
+                    completion(["ok": false, "error": "Web Extensions unavailable"])
+                }
+            }
+        } else {
+            completion(["ok": false, "error": "Native Web Extensions require macOS 15.4 or newer."])
+        }
     }
 
     func applyExtensionsToController(_ ucc: WKUserContentController) {
@@ -2031,6 +3567,13 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
         if let yt = extensions.makeYouTubeSkipperScript() {
             ucc.addUserScript(yt)
+        }
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                if let protonAuth = self.webExtManager?.makeProtonAuthBridgeScript() {
+                    ucc.addUserScript(protonAuth)
+                }
+            }
         }
         for custom in extensions.loadEnabledCustomScripts() {
             ucc.addUserScript(custom)
@@ -2251,21 +3794,37 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
 
     func restoreTabsIfNeeded(defaultURL: String? = nil) {
         if !tabs.isEmpty { return }
-        let saved = (UserDefaults.standard.stringArray(forKey: savedTabsKey) ?? []).filter { !$0.isEmpty && $0 != "about:blank" }
-        let urls: [String?]
-        if !saved.isEmpty {
-            urls = Array(saved.prefix(8))
-        } else if let d = defaultURL, !d.isEmpty {
-            urls = [d]
-        } else {
-            urls = [nil]
+        var restoredSpecs: [(url: String?, profileId: String)] = []
+        if let savedV2 = UserDefaults.standard.array(forKey: savedTabsV2Key) as? [[String: String]], !savedV2.isEmpty {
+            for item in savedV2.prefix(8) {
+                let u = (item["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if u.isEmpty || u == "about:blank" { continue }
+                let pid = profileStore.profile(forId: item["profile_id"]).id
+                restoredSpecs.append((url: u, profileId: pid))
+            }
+        }
+        if restoredSpecs.isEmpty {
+            let saved = (UserDefaults.standard.stringArray(forKey: savedTabsKey) ?? []).filter { !$0.isEmpty && $0 != "about:blank" }
+            if !saved.isEmpty {
+                restoredSpecs = Array(saved.prefix(8)).map { (url: $0, profileId: "default") }
+            } else if let d = defaultURL, !d.isEmpty {
+                restoredSpecs = [(url: d, profileId: "default")]
+            } else {
+                restoredSpecs = [(url: nil, profileId: "default")]
+            }
         }
         let lastActive = UserDefaults.standard.string(forKey: savedActiveKey) ?? ""
         var pickId = ""
-        for u in urls {
+        for spec in restoredSpecs {
             // Lazy-hydrate background tabs: store pendingURL and only boot WebKit content process on first activation!
-            let tab = createTab(initialURL: u, makeActive: false, customConfiguration: nil, deferLoad: true)
-            if let uStr = u, !lastActive.isEmpty && uStr == lastActive {
+            let tab = createTab(
+                initialURL: spec.url,
+                makeActive: false,
+                customConfiguration: nil,
+                profileId: spec.profileId,
+                deferLoad: true
+            )
+            if let uStr = spec.url, !lastActive.isEmpty && uStr == lastActive {
                 pickId = tab.id
             }
         }
@@ -2275,16 +3834,18 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     }
 
     private func persistTabs() {
-        let urls = tabs.compactMap { tab -> String? in
+        let specs: [[String: String]] = tabs.compactMap { tab -> [String: String]? in
             let raw = effectiveTabURL(tab)
-            return raw.isEmpty ? nil : raw
+            guard !raw.isEmpty, !raw.lowercased().hasPrefix("webkit-extension://") else { return nil }
+            return ["url": raw, "profile_id": tab.profileId]
         }
-        if !urls.isEmpty {
-            UserDefaults.standard.set(urls, forKey: savedTabsKey)
+        if !specs.isEmpty {
+            UserDefaults.standard.set(specs, forKey: savedTabsV2Key)
+            UserDefaults.standard.set(specs.compactMap { $0["url"] }, forKey: savedTabsKey)
         }
         if let cur = activeTab {
             let curUrl = effectiveTabURL(cur)
-            if !curUrl.isEmpty {
+            if !curUrl.isEmpty && !curUrl.lowercased().hasPrefix("webkit-extension://") {
                 UserDefaults.standard.set(curUrl, forKey: savedActiveKey)
             }
         }
@@ -2308,14 +3869,21 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         return WKUserScript(source: guarded, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: agentContentWorld)
     }
 
-    private func makeConfiguration() -> WKWebViewConfiguration {
+    private func makeConfiguration(profileId: String = "default") -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = profileStore.dataStore(forProfileId: profileId)
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         if #available(macOS 11.0, *) {
             cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+        }
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                if let mgr = self.webExtManager {
+                    cfg.webExtensionController = mgr.controller
+                }
+            }
         }
         applyExtensionsToController(cfg.userContentController)
         return cfg
@@ -2327,13 +3895,23 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         makeActive: Bool = true,
         customConfiguration: WKWebViewConfiguration? = nil,
         openerTabId: String? = nil,
+        profileId: String? = nil,
         focusWebView: Bool = false,
-        deferLoad: Bool = false
+        deferLoad: Bool = false,
+        suppressAddressBarFocus: Bool = false
     ) -> RealBrowserTab {
         let tabId = "wtab-\(nextTabNum)"
         nextTabNum += 1
         let isPopup = (customConfiguration != nil)
-        let cfg = customConfiguration ?? makeConfiguration()
+        let inheritedProfileId: String
+        if let explicit = profileId, !explicit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            inheritedProfileId = profileStore.profile(forIdOrName: explicit).id
+        } else if let oid = openerTabId, let opener = tabs.first(where: { $0.id == oid }) {
+            inheritedProfileId = opener.profileId
+        } else {
+            inheritedProfileId = profileStore.profile(forId: activeProfileId).id
+        }
+        let cfg = customConfiguration ?? makeConfiguration(profileId: inheritedProfileId)
 
         let wv = WKWebView(frame: containerView.bounds, configuration: cfg)
         wv.autoresizingMask = []
@@ -2347,12 +3925,24 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         let trimmed = (initialURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let isBlank = !isPopup && (trimmed.isEmpty || trimmed == "about:blank")
         let deferredURL = (deferLoad && !makeActive && !isBlank && !trimmed.isEmpty) ? normalizeURL(trimmed) : nil
-        let tab = RealBrowserTab(id: tabId, webView: wv, openerTabId: openerTabId, isBlankNewTab: isBlank, pendingURL: deferredURL)
+        let tab = RealBrowserTab(
+            id: tabId,
+            webView: wv,
+            profileId: inheritedProfileId,
+            openerTabId: openerTabId,
+            isBlankNewTab: isBlank,
+            pendingURL: deferredURL
+        )
         tab.observations = [
             wv.observe(\.title, options: [.new]) { [weak self, weak tab] webView, _ in
                 if let tab = tab, tab.pendingURL == nil,
                    let ttl = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !ttl.isEmpty {
                     tab.cachedTitle = ttl
+                }
+                if let self = self, let tab = tab, #available(macOS 15.4, *) {
+                    DispatchQueue.main.async {
+                        self.webExtManager?.notifyTabPropertiesChanged(.title, for: tab)
+                    }
                 }
                 self?.emitState()
             },
@@ -2361,15 +3951,32 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                     tab.isBlankNewTab = false
                     tab.pendingURL = nil
                 }
+                if let self = self, let tab = tab, #available(macOS 15.4, *) {
+                    DispatchQueue.main.async {
+                        self.webExtManager?.notifyTabPropertiesChanged(.URL, for: tab)
+                    }
+                }
                 self?.persistTabs()
                 self?.emitState()
             },
-            wv.observe(\.isLoading, options: [.new]) { [weak self] _, _ in self?.emitState() },
+            wv.observe(\.isLoading, options: [.new]) { [weak self, weak tab] _, _ in
+                if let self = self, let tab = tab, #available(macOS 15.4, *) {
+                    DispatchQueue.main.async {
+                        self.webExtManager?.notifyTabPropertiesChanged(.loading, for: tab)
+                    }
+                }
+                self?.emitState()
+            },
             wv.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.emitState() },
             wv.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in self?.emitState() },
             wv.observe(\.estimatedProgress, options: [.new]) { [weak self] _, _ in self?.emitState() },
         ]
         tabs.append(tab)
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.notifyTabOpened(tab)
+            }
+        }
         containerView.addSubview(wv)
         bringCopilotCursorOverlayToFront()
 
@@ -2386,16 +3993,23 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
 
         if makeActive {
-            activateTab(id: tabId, focusWebView: focusWebView)
+            activateTab(id: tabId, focusWebView: focusWebView, suppressAddressBarFocus: suppressAddressBarFocus)
         } else {
             emitState()
         }
         return tab
     }
 
-    func activateTab(id: String, focusWebView: Bool = false) {
+    func activateTab(id: String, focusWebView: Bool = false, suppressAddressBarFocus: Bool = false) {
         guard let target = tabs.first(where: { $0.id == id }) else { return }
+        let previousTab = activeTab
         activeTabId = target.id
+        activeProfileId = target.profileId
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.notifyTabActivated(target, previous: previousTab)
+            }
+        }
         if let pending = target.pendingURL, !pending.isEmpty, let u = URL(string: pending) {
             target.pendingURL = nil
             target.webView.load(URLRequest(url: u))
@@ -2420,17 +4034,49 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         CATransaction.commit()
         persistTabs()
         emitState(immediate: true)
-        if target.isBlankNewTab {
+        if target.isBlankNewTab && !suppressAddressBarFocus {
             onRequestFocusAddressBar?()
         } else if focusWebView {
             onRequestFocusWebView?(target.webView)
         }
     }
 
+    func resetAllTabs() {
+        pendingWebViewCommitWorkItem?.cancel()
+        pendingWebViewCommitWorkItem = nil
+        let oldTabs = tabs
+        tabs.removeAll()
+        activeTabId = ""
+        for removed in oldTabs {
+            if #available(macOS 15.4, *) {
+                MainActor.assumeIsolated {
+                    self.webExtManager?.notifyTabClosed(removed)
+                }
+            }
+            removed.observations.removeAll()
+            removed.webView.stopLoading()
+            let ucc = removed.webView.configuration.userContentController
+            ucc.removeAllUserScripts()
+            ucc.removeAllContentRuleLists()
+            removed.webView.navigationDelegate = nil
+            removed.webView.uiDelegate = nil
+            removed.webView.loadHTMLString("", baseURL: nil)
+            removed.webView.removeFromSuperview()
+        }
+        createTab(initialURL: nil, makeActive: true, focusWebView: false, suppressAddressBarFocus: true)
+        persistTabs()
+        emitState(immediate: true)
+    }
+
     func closeTab(id: String, stopLoading: Bool = true) {
         let targetId = id.isEmpty ? activeTabId : id
         guard let idx = tabs.firstIndex(where: { $0.id == targetId }) else { return }
         let removed = tabs.remove(at: idx)
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                self.webExtManager?.notifyTabClosed(removed)
+            }
+        }
         let preferredOpenerId = removed.openerTabId
         removed.observations.removeAll()
         if stopLoading {
@@ -2484,10 +4130,44 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         }
     }
 
-    func reloadExternalTabs() {
+    func reloadExternalTabs(profileId: String? = nil) {
+        let filterId = profileId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         for tab in tabs {
+            if !filterId.isEmpty && filterId != "all" && tab.profileId != filterId { continue }
             guard !tab.isBlankNewTab, let u = tab.webView.url, !isLocalURL(u) else { continue }
             tab.webView.reload()
+        }
+    }
+
+    @discardableResult
+    func reopenTabInProfile(tabId: String, profileId rawProfile: String) -> RealBrowserTab? {
+        let targetTabId = tabId.isEmpty ? activeTabId : tabId
+        guard let existing = tabs.first(where: { $0.id == targetTabId }) else { return nil }
+        let nextProf = profileStore.profile(forIdOrName: rawProfile)
+        if existing.profileId == nextProf.id {
+            activateTab(id: existing.id, focusWebView: false)
+            return existing
+        }
+        let curURL = effectiveTabURL(existing)
+        let replacement = createTab(
+            initialURL: curURL.isEmpty ? nil : curURL,
+            makeActive: true,
+            profileId: nextProf.id,
+            focusWebView: !curURL.isEmpty,
+            suppressAddressBarFocus: !curURL.isEmpty
+        )
+        closeTab(id: existing.id, stopLoading: true)
+        activateTab(id: replacement.id, focusWebView: !curURL.isEmpty, suppressAddressBarFocus: !curURL.isEmpty)
+        return replacement
+    }
+
+    func closeTabsForProfile(profileId: String) {
+        let matching = tabs.filter { $0.profileId == profileId }.map { $0.id }
+        if activeProfileId == profileId {
+            activeProfileId = "default"
+        }
+        for tid in matching {
+            closeTab(id: tid, stopLoading: true)
         }
     }
 
@@ -2706,7 +4386,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return "https://www.google.com" }
         let low = s.lowercased()
-        if low.hasPrefix("http://") || low.hasPrefix("https://") || s.hasPrefix("about:") {
+        if low.hasPrefix("http://") || low.hasPrefix("https://") || s.hasPrefix("about:") || low.hasPrefix("webkit-extension://") {
             return s
         }
         if s.hasPrefix("/preview-file/") || s.hasPrefix("/_preview/") {
@@ -2757,6 +4437,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             let ttl = (isBlank || u.isEmpty)
                 ? "New Tab"
                 : (liveTitle ?? t.cachedTitle ?? hostLabel(u))
+            let prof = profileStore.profile(forId: t.profileId)
             return [
                 "id": t.id,
                 "url": u,
@@ -2765,7 +4446,19 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 "is_blank": isBlank || u.isEmpty,
                 "loading": !isBlank && t.webView.isLoading,
                 "active": t.id == (cur?.id ?? ""),
+                "profile_id": prof.id,
+                "profile_name": prof.name,
+                "profile_color": prof.color,
             ]
+        }
+        let curProf = profileStore.profile(forId: cur?.profileId ?? activeProfileId)
+        var webExts: [[String: Any]] = []
+        var supportsWebExts = false
+        if #available(macOS 15.4, *) {
+            MainActor.assumeIsolated {
+                supportsWebExts = true
+                webExts = self.webExtManager?.statusPayloads() ?? []
+            }
         }
         return [
             "channel": "web",
@@ -2780,6 +4473,13 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             "can_go_back": cur?.webView.canGoBack ?? false,
             "can_go_forward": cur?.webView.canGoForward ?? false,
             "active_tab_id": cur?.id ?? "",
+            "active_profile_id": curProf.id,
+            "active_profile_name": curProf.name,
+            "active_profile_color": curProf.color,
+            "profiles": profileStore.listPayloads(),
+            "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+            "supports_web_extensions": supportsWebExts,
+            "web_extensions": webExts,
             "tabs": tabItems,
         ]
     }
@@ -2908,8 +4608,14 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 let norm = normalizeURL(u)
                 let sameTab = (cmd["same_tab"] as? Bool) == true
                 let explicitTabId = cmd["tab_id"] as? String
+                let rawProfile = ((cmd["profile_id"] as? String) ?? (cmd["profile"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let requestedProfileId: String? = rawProfile.isEmpty ? nil : profileStore.profile(forIdOrName: rawProfile).id
                 if sameTab || (explicitTabId != nil && !explicitTabId!.isEmpty) {
-                    navigate(url: norm, tabId: explicitTabId)
+                    if let pid = requestedProfileId, let targetTab = tabs.first(where: { $0.id == (explicitTabId ?? activeTabId) }), targetTab.profileId != pid {
+                        createTab(initialURL: norm, makeActive: true, profileId: pid, focusWebView: false)
+                    } else {
+                        navigate(url: norm, tabId: explicitTabId)
+                    }
                     waitForActiveTabLoad(completion: completion)
                     return
                 }
@@ -2918,7 +4624,10 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                     while out.hasSuffix("/") { out.removeLast() }
                     return out
                 }
-                if let exact = tabs.first(where: { stripSlash(effectiveTabURL($0)) == stripSlash(norm) }) {
+                if let exact = tabs.first(where: { t in
+                    if let pid = requestedProfileId, t.profileId != pid { return false }
+                    return stripSlash(effectiveTabURL(t)) == stripSlash(norm)
+                }) {
                     activateTab(id: exact.id, focusWebView: false)
                     finishTabLoadWithSnapshot(tab: exact, attachSnapshot: true, completion: completion)
                     return
@@ -2927,6 +4636,7 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                    let wantHost = targetURL.host?.lowercased() {
                     let wantPort = targetURL.port
                     if let localHit = tabs.first(where: { t in
+                        if let pid = requestedProfileId, t.profileId != pid { return false }
                         let rawTU = effectiveTabURL(t)
                         guard !rawTU.isEmpty, let tu = URL(string: rawTU) else { return false }
                         return tu.host?.lowercased() == wantHost && tu.port == wantPort
@@ -2936,11 +4646,17 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                         return
                     }
                 }
-                if let cur = activeTab, cur.isBlankNewTab {
+                if let cur = activeTab, cur.isBlankNewTab, (requestedProfileId == nil || cur.profileId == requestedProfileId) {
                     navigate(url: norm, tabId: cur.id)
                 } else {
                     let prevId = activeTabId.isEmpty ? nil : activeTabId
-                    createTab(initialURL: norm, makeActive: true, openerTabId: prevId, focusWebView: false)
+                    createTab(
+                        initialURL: norm,
+                        makeActive: true,
+                        openerTabId: prevId,
+                        profileId: requestedProfileId,
+                        focusWebView: false
+                    )
                 }
                 waitForActiveTabLoad(completion: completion)
                 return
@@ -2954,7 +4670,15 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
         case "new_tab":
             let u = (cmd["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let prevId = activeTabId.isEmpty ? nil : activeTabId
-            createTab(initialURL: (u?.isEmpty == false) ? u : nil, makeActive: true, openerTabId: prevId, focusWebView: false)
+            let rawProfile = ((cmd["profile_id"] as? String) ?? (cmd["profile"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedProfileId: String? = rawProfile.isEmpty ? nil : profileStore.profile(forIdOrName: rawProfile).id
+            createTab(
+                initialURL: (u?.isEmpty == false) ? u : nil,
+                makeActive: true,
+                openerTabId: prevId,
+                profileId: requestedProfileId,
+                focusWebView: false
+            )
             if u?.isEmpty == false {
                 waitForActiveTabLoad(completion: completion)
             } else {
@@ -2962,6 +4686,14 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 st["ok"] = true
                 completion(st)
             }
+            return
+        case "profiles":
+            completion([
+                "ok": true,
+                "profiles": profileStore.listPayloads(),
+                "active_profile_id": activeProfileId,
+                "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+            ])
             return
         case "switch_tab":
             if let tid = cmd["tab_id"] as? String {
@@ -2986,6 +4718,38 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
             waitForActiveTabLoad(maxWait: 1.2, completion: completion)
             return
         case "reload":
+            let hardReload = (cmd["hard"] as? Bool) == true || (cmd["clear_cache"] as? Bool) == true
+            if hardReload, let tab = activeTab, !tab.isBlankNewTab, let host = tab.webView.url?.host?.lowercased(), !host.isEmpty {
+                let store = profileStore.dataStore(forProfileId: tab.profileId)
+                let cacheTypes: Set<String> = [
+                    WKWebsiteDataTypeServiceWorkerRegistrations,
+                    WKWebsiteDataTypeFetchCache,
+                    WKWebsiteDataTypeDiskCache,
+                    WKWebsiteDataTypeMemoryCache,
+                ]
+                store.fetchDataRecords(ofTypes: cacheTypes) { [weak self] records in
+                    let parts = host.split(separator: ".")
+                    let baseDom = parts.count >= 2 ? parts.suffix(2).joined(separator: ".") : host
+                    let matching = records.filter { rec in
+                        let dn = rec.displayName.lowercased()
+                        return dn == host || dn == baseDom || host.hasSuffix("." + dn) || dn.hasSuffix("." + baseDom)
+                    }
+                    let finishReload = {
+                        DispatchQueue.main.async {
+                            tab.webView.reloadFromOrigin()
+                            self?.waitForActiveTabLoad(maxWait: 2.6, completion: completion)
+                        }
+                    }
+                    if matching.isEmpty {
+                        finishReload()
+                    } else {
+                        store.removeData(ofTypes: cacheTypes, for: matching) {
+                            finishReload()
+                        }
+                    }
+                }
+                return
+            }
             reload()
             waitForActiveTabLoad(completion: completion)
             return
@@ -3215,12 +4979,14 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Use WebKit's exact passed configuration AND keep the opener tab attached in containerView
         // so window.opener OAuth / 2-step callbacks (Google, Apple, Spotify, SoundCloud, GitHub) complete cleanly!
-        let openerId = tabs.first(where: { $0.webView === webView })?.id ?? activeTabId
+        let openerTab = tabs.first(where: { $0.webView === webView })
+        let openerId = openerTab?.id ?? activeTabId
         let newTab = createTab(
             initialURL: nil,
             makeActive: true,
             customConfiguration: configuration,
             openerTabId: openerId,
+            profileId: openerTab?.profileId ?? activeProfileId,
             focusWebView: true
         )
         return newTab.webView
@@ -3268,8 +5034,15 @@ final class NativeRealBrowserController: NSObject, WKNavigationDelegate, WKUIDel
                 decisionHandler(.allow, preferences)
                 return
             }
-            let openerId = tabs.first(where: { $0.webView === webView })?.id ?? activeTabId
-            createTab(initialURL: url.absoluteString, makeActive: true, openerTabId: openerId, focusWebView: true)
+            let openerTab = tabs.first(where: { $0.webView === webView })
+            let openerId = openerTab?.id ?? activeTabId
+            createTab(
+                initialURL: url.absoluteString,
+                makeActive: true,
+                openerTabId: openerId,
+                profileId: openerTab?.profileId ?? activeProfileId,
+                focusWebView: true
+            )
             decisionHandler(.cancel, preferences)
             return
         }
@@ -3610,6 +5383,26 @@ final class NativeBrowserSSEClient: NSObject, URLSessionDataDelegate {
     }
 }
 
+final class DetachedBrowserWindow: NSWindow {
+    var onMiniaturizeIntercept: (() -> Bool)?
+    var onZoomIntercept: (() -> Bool)?
+
+    override func performMiniaturize(_ sender: Any?) {
+        if onMiniaturizeIntercept?() == true { return }
+        super.performMiniaturize(sender)
+    }
+
+    override func miniaturize(_ sender: Any?) {
+        if onMiniaturizeIntercept?() == true { return }
+        super.miniaturize(sender)
+    }
+
+    override func performZoom(_ sender: Any?) {
+        if onZoomIntercept?() == true { return }
+        super.performZoom(sender)
+    }
+}
+
 final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private var port: Int = 8844
     private let repoRoot: String
@@ -3630,6 +5423,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var detachedCalendarWindow: NSWindow?
     private var detachedCalendarWebView: WKWebView?
     private var browserDetached: Bool = false
+    private var browserDetachedShaded: Bool = false
+    private var detachedBrowserPreShadeFrame: NSRect?
+    private let detachedBrowserShadedHeight: CGFloat = 46
     private var threadsDetached: Bool = false
     private var calendarDetached: Bool = false
     private var browserDetachedPinned: Bool = false
@@ -3649,6 +5445,8 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var dockedDragSize: NSSize = NSSize(width: 980, height: 740)
     private var liveDragWindow: NSWindow?
     private var liveDragGrabOffset: NSPoint = .zero
+    private var liveDragStartMouse: NSPoint = .zero
+    private var liveDragMoved: Bool = false
     private var liveDragLocalMonitor: Any?
     private var liveDragGlobalMonitor: Any?
     private var liveDragTimer: Timer?
@@ -3820,7 +5618,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let bw = detachedBrowserWindow, sender === bw {
-            redockBrowser(reopenInMain: true)
+            redockBrowser(reopenInMain: false)
             return false
         }
         if let tw = detachedThreadsWindow, sender === tw {
@@ -3933,10 +5731,24 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         realBrowser.onRequestFocusWebView = { [weak self] targetWV in
             self?.browserHostWindow?.makeFirstResponder(targetWV)
         }
+        realBrowser.onWebExtensionsChanged = { [weak self] in
+            guard let self = self, let rb = self.realBrowser else { return }
+            self.pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
+        }
+        realBrowser.onRequestPopoverAnchor = { [weak self] in
+            guard let self = self,
+                  let hostView = self.browserHostWindow?.contentView,
+                  let rb = self.realBrowser else { return nil }
+            return (hostView: hostView, fallbackContainer: rb.containerView)
+        }
         browserSSEClient.onBrowserCommand = { [weak self] cmd in
             guard let self = self, let rb = self.realBrowser else { return }
             let cmdId = (cmd["cmd_id"] as? String) ?? ""
             guard !cmdId.isEmpty else { return }
+            let act = ((cmd["action"] as? String) ?? "").lowercased()
+            if self.browserDetached && self.browserDetachedShaded && ["open", "navigate", "new_tab"].contains(act) {
+                self.setDetachedBrowserShaded(false)
+            }
             rb.executeAgentCommand(cmd) { [weak self] res in
                 self?.postBrowserCommandResult(cmdId: cmdId, result: res)
             }
@@ -3950,7 +5762,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         if sender === window {
             window.saveFrame(usingName: savedFrameKey)
         } else if let bw = detachedBrowserWindow, sender === bw {
-            bw.saveFrame(usingName: detachedBrowserFrameKey)
+            if !browserDetachedShaded {
+                bw.saveFrame(usingName: detachedBrowserFrameKey)
+            }
         } else if let tw = detachedThreadsWindow, sender === tw {
             tw.saveFrame(usingName: detachedThreadsFrameKey)
         } else if let cw = detachedCalendarWindow, sender === cw {
@@ -3968,10 +5782,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 webView?.evaluateJavaScript("window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect();", completionHandler: nil)
             }
         } else if let bw = detachedBrowserWindow, sender === bw {
-            if !bw.inLiveResize {
+            if !bw.inLiveResize && !browserDetachedShaded {
                 bw.saveFrame(usingName: detachedBrowserFrameKey)
             }
-            if browserDetached {
+            if browserDetached && !browserDetachedShaded {
                 detachedBrowserWebView?.evaluateJavaScript("window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect();", completionHandler: nil)
             }
         } else if let tw = detachedThreadsWindow, sender === tw {
@@ -3994,8 +5808,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 webView?.evaluateJavaScript("window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { liveResize: false, force: true });", completionHandler: nil)
             }
         } else if let bw = detachedBrowserWindow, sender === bw {
-            bw.saveFrame(usingName: detachedBrowserFrameKey)
-            if browserDetached {
+            if !browserDetachedShaded {
+                bw.saveFrame(usingName: detachedBrowserFrameKey)
+            }
+            if browserDetached && !browserDetachedShaded {
                 realBrowser?.setLiveResize(false)
                 detachedBrowserWebView?.evaluateJavaScript("window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { liveResize: false, force: true });", completionHandler: nil)
             }
@@ -4013,8 +5829,13 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             mainWin.saveFrame(usingName: savedFrameKey)
         }
         if let bw = detachedBrowserWindow, !isFrameVisibleOnAnyScreen(bw.frame) {
-            bw.setFrame(defaultDetachedRect(width: 980, height: 740, offsetX: 60), display: true)
-            bw.saveFrame(usingName: detachedBrowserFrameKey)
+            if browserDetachedShaded {
+                let fallback = defaultDetachedRect(width: 520, height: detachedBrowserShadedHeight, offsetX: 60)
+                bw.setFrame(fallback, display: true)
+            } else {
+                bw.setFrame(defaultDetachedRect(width: 980, height: 740, offsetX: 60), display: true)
+                bw.saveFrame(usingName: detachedBrowserFrameKey)
+            }
         }
         if let tw = detachedThreadsWindow, !isFrameVisibleOnAnyScreen(tw.frame) {
             tw.setFrame(defaultDetachedRect(width: 420, height: 740, offsetX: -220), display: true)
@@ -4039,8 +5860,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 completionHandler: nil
             )
         } else if let bw = detachedBrowserWindow, sender === bw {
-            bw.saveFrame(usingName: detachedBrowserFrameKey)
-            if browserDetached {
+            if !browserDetachedShaded {
+                bw.saveFrame(usingName: detachedBrowserFrameKey)
+            }
+            if browserDetached && !browserDetachedShaded {
                 detachedBrowserWebView?.evaluateJavaScript(
                     "window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { liveResize: false, force: true });",
                     completionHandler: nil
@@ -4229,7 +6052,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         liveDragTimer?.invalidate()
         liveDragTimer = nil
         let win = liveDragWindow
+        let didMove = liveDragMoved
         liveDragWindow = nil
+        liveDragMoved = false
         guard finalize, let w = win else { return }
         // Keep the window titlebar safely below the menu bar on whichever screen it landed on
         let mouse = NSEvent.mouseLocation
@@ -4242,12 +6067,18 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
         }
         if w === detachedBrowserWindow {
-            w.saveFrame(usingName: detachedBrowserFrameKey)
-            if browserDetached {
-                detachedBrowserWebView?.evaluateJavaScript(
-                    "window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { liveResize: false, force: true });",
-                    completionHandler: nil
-                )
+            if browserDetachedShaded {
+                if !didMove {
+                    setDetachedBrowserShaded(false)
+                }
+            } else {
+                w.saveFrame(usingName: detachedBrowserFrameKey)
+                if browserDetached {
+                    detachedBrowserWebView?.evaluateJavaScript(
+                        "window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { liveResize: false, force: true });",
+                        completionHandler: nil
+                    )
+                }
             }
         } else if w === detachedThreadsWindow {
             w.saveFrame(usingName: detachedThreadsFrameKey)
@@ -4267,6 +6098,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             return
         }
         let mouse = NSEvent.mouseLocation
+        if !liveDragMoved && hypot(mouse.x - liveDragStartMouse.x, mouse.y - liveDragStartMouse.y) >= 4 {
+            liveDragMoved = true
+        }
         let nextOrigin = NSPoint(
             x: round(mouse.x - liveDragGrabOffset.x),
             y: round(mouse.y - liveDragGrabOffset.y)
@@ -4281,6 +6115,8 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         guard (NSEvent.pressedMouseButtons & 1) != 0 else { return }
         liveDragWindow = win
         liveDragGrabOffset = grabOffset
+        liveDragStartMouse = NSEvent.mouseLocation
+        liveDragMoved = false
         liveDragLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] ev in
             guard let self = self else { return ev }
             if ev.type == .leftMouseUp {
@@ -4320,12 +6156,23 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         // (.fullSizeContentView + transparent hidden titlebar) with zero extra pane on top.
         // Window dragging across displays uses startLiveWindowDrag, double-click zooms via
         // toggleZoom, and native green-button hover handles Move to Display & Sequoia tiling.
-        let win = NSWindow(
+        let win = DetachedBrowserWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        win.onMiniaturizeIntercept = { [weak self] in
+            guard let self = self, self.browserDetached else { return false }
+            if self.detachedBrowserWindow?.styleMask.contains(.fullScreen) == true { return false }
+            self.toggleDetachedBrowserShaded()
+            return true
+        }
+        win.onZoomIntercept = { [weak self] in
+            guard let self = self, self.browserDetached, self.browserDetachedShaded else { return false }
+            self.setDetachedBrowserShaded(false)
+            return true
+        }
         win.title = "SpareMonitor Browser"
         win.isReleasedWhenClosed = false
         win.titleVisibility = .hidden
@@ -4492,6 +6339,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private func detachBrowserForLiveTearOff(at mouse: NSPoint) {
         let (win, chromeWV) = ensureDetachedBrowserWindow()
         browserDetached = true
+        browserDetachedShaded = false
+        detachedBrowserPreShadeFrame = nil
+        win.minSize = NSSize(width: 440, height: 420)
+        win.maxSize = NSSize(width: 10000, height: 10000)
         if let rb = realBrowser {
             applyAppearance(rb.prefersDarkNewTab, to: win)
         }
@@ -4533,6 +6384,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         stopDockedBrowserDragMonitor()
         let (win, chromeWV) = ensureDetachedBrowserWindow()
         browserDetached = true
+        browserDetachedShaded = false
+        detachedBrowserPreShadeFrame = nil
+        win.minSize = NSSize(width: 440, height: 420)
+        win.maxSize = NSSize(width: 10000, height: 10000)
         if let rb = realBrowser {
             applyAppearance(rb.prefersDarkNewTab, to: win)
         }
@@ -4566,6 +6421,84 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
     }
 
+    private func toggleDetachedBrowserShaded() {
+        setDetachedBrowserShaded(!browserDetachedShaded)
+    }
+
+    private func setDetachedBrowserShaded(_ shaded: Bool) {
+        guard browserDetached, let bw = detachedBrowserWindow else { return }
+        if bw.styleMask.contains(.fullScreen) { return }
+        if shaded == browserDetachedShaded {
+            broadcastDetachedState()
+            return
+        }
+        let targetScreen = bw.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(bw.frame) }) ?? NSScreen.main ?? largestScreen()
+        let vis = targetScreen?.visibleFrame ?? NSRect(x: 40, y: 40, width: 1440, height: 900)
+
+        if shaded {
+            let fullFrame = bw.frame
+            detachedBrowserPreShadeFrame = fullFrame
+            bw.saveFrame(usingName: detachedBrowserFrameKey)
+            browserDetachedShaded = true
+            realBrowser?.containerView.isHidden = true
+            realBrowser?.isVisibleOnCanvas = false
+            realBrowser?.syncIdleHibernationTimer()
+
+            let barH = detachedBrowserShadedHeight
+            let tabCount = max(1, realBrowser?.tabs.count ?? 1)
+            let desiredW = min(fullFrame.width, max(360, min(680, CGFloat(220 + tabCount * 145))))
+            let barW = round(min(desiredW, max(280, vis.width - 32)))
+            let barX = round(max(vis.minX + 8, min(vis.maxX - barW - 8, fullFrame.minX)))
+            let barY = round(max(vis.minY + 8, min(vis.maxY - barH, fullFrame.maxY - barH)))
+            let barRect = NSRect(x: barX, y: barY, width: barW, height: barH)
+
+            bw.minSize = NSSize(width: 260, height: barH)
+            bw.maxSize = NSSize(width: 960, height: barH)
+            broadcastDetachedState()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                bw.animator().setFrame(barRect, display: true)
+            }
+        } else {
+            browserDetachedShaded = false
+            let barFrame = bw.frame
+            let prev = detachedBrowserPreShadeFrame ?? defaultDetachedRect(width: 980, height: 740, offsetX: 60)
+            let fullW = round(max(440, min(vis.width - 24, prev.width)))
+            let fullH = round(max(420, min(vis.height - 24, prev.height)))
+            let nextX = round(max(vis.minX + 8, min(vis.maxX - fullW - 8, barFrame.minX)))
+            let nextY = round(max(vis.minY + 8, min(vis.maxY - fullH, barFrame.maxY - fullH)))
+            let fullRect = NSRect(x: nextX, y: nextY, width: fullW, height: fullH)
+
+            bw.minSize = NSSize(width: 440, height: 420)
+            bw.maxSize = NSSize(width: 10000, height: 10000)
+            broadcastDetachedState()
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                bw.animator().setFrame(fullRect, display: true)
+            }, completionHandler: { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self = self, self.browserDetached, !self.browserDetachedShaded else { return }
+                    self.detachedBrowserWindow?.saveFrame(usingName: self.detachedBrowserFrameKey)
+                    self.detachedBrowserWebView?.evaluateJavaScript(
+                        "window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { force: true });",
+                        completionHandler: nil
+                    )
+                }
+            })
+            for delay in [0.06, 0.22] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self = self, self.browserDetached, !self.browserDetachedShaded else { return }
+                    self.detachedBrowserWebView?.evaluateJavaScript(
+                        "window.mindboardSyncNativeBrowserRect && window.mindboardSyncNativeBrowserRect(null, { force: true });",
+                        completionHandler: nil
+                    )
+                }
+            }
+        }
+    }
+
     private func teardownDetachedWebView(_ wv: inout WKWebView?, window win: inout NSWindow?, autosaveKey: String) {
         if let web = wv {
             web.stopLoading()
@@ -4582,7 +6515,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         wv = nil
         if let w = win {
-            if !autosaveKey.isEmpty {
+            if !autosaveKey.isEmpty && !(w === detachedBrowserWindow && browserDetachedShaded) {
                 w.saveFrame(usingName: autosaveKey)
             }
             w.isReleasedWhenClosed = false
@@ -4598,6 +6531,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         if liveDragWindow === detachedBrowserWindow {
             stopLiveWindowDrag(finalize: false)
         }
+        let wasShaded = browserDetachedShaded
         browserDetached = false
         if let mainCV = window?.contentView, let rb = realBrowser {
             if rb.containerView.superview !== mainCV {
@@ -4605,7 +6539,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 mainCV.addSubview(rb.containerView, positioned: .above, relativeTo: webView)
             }
         }
-        teardownDetachedWebView(&detachedBrowserWebView, window: &detachedBrowserWindow, autosaveKey: detachedBrowserFrameKey)
+        teardownDetachedWebView(&detachedBrowserWebView, window: &detachedBrowserWindow, autosaveKey: wasShaded ? "" : detachedBrowserFrameKey)
+        browserDetachedShaded = false
+        detachedBrowserPreShadeFrame = nil
         broadcastDetachedState()
         if reopenInMain {
             showWindow(focus: true)
@@ -4626,6 +6562,10 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             realBrowser?.containerView.isHidden = true
             realBrowser?.isVisibleOnCanvas = false
             realBrowser?.syncIdleHibernationTimer()
+            webView?.evaluateJavaScript(
+                "window.mindboardBrowserClosedFromDetached && window.mindboardBrowserClosedFromDetached();",
+                completionHandler: nil
+            )
         }
         realBrowser?.emitState()
         syncBackgroundActivityAssertion()
@@ -4699,6 +6639,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private func broadcastDetachedState() {
         let payload: [String: Any] = [
             "browser": browserDetached,
+            "browserShaded": browserDetachedShaded,
             "threads": threadsDetached,
             "calendar": calendarDetached,
             "browserPinned": browserDetachedPinned,
@@ -4856,15 +6797,44 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         )
     }
 
+    private func makeStatusBarIcon() -> NSImage? {
+        let targetSize = NSSize(width: 21, height: 19)
+        let composed = NSImage(size: targetSize)
+        var added = 0
+        for resourceName in ["StatusBarIconTemplate@3x", "StatusBarIconTemplate@2x", "StatusBarIconTemplate"] {
+            guard let path = Bundle.main.path(forResource: resourceName, ofType: "png"),
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                  let rep = NSBitmapImageRep(data: data) else {
+                continue
+            }
+            rep.size = targetSize
+            composed.addRepresentation(rep)
+            added += 1
+        }
+        if added > 0 {
+            composed.isTemplate = true
+            composed.accessibilityDescription = "SpareMonitor"
+            return composed
+        }
+        if let fallback = Bundle.main.image(forResource: NSImage.Name("StatusBarIconTemplate")) {
+            fallback.size = targetSize
+            fallback.isTemplate = true
+            fallback.accessibilityDescription = "SpareMonitor"
+            return fallback
+        }
+        return nil
+    }
+
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            if let img = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "SpareMonitor") {
-                img.isTemplate = true
+            if let img = makeStatusBarIcon() {
                 button.image = img
+                button.imagePosition = .imageOnly
             } else {
-                button.title = "◉"
+                button.title = "SM"
             }
+            button.toolTip = "SpareMonitor"
         }
 
         let menu = NSMenu()
@@ -5080,7 +7050,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 realBrowser.closeTab(id: realBrowser.activeTabId)
                 return
             }
-            redockBrowser(reopenInMain: true)
+            redockBrowser(reopenInMain: false)
             return
         }
         // When Real Browser is open with multiple tabs, ⌘W closes the active browser tab (standard Safari/Chrome feel!)
@@ -5100,6 +7070,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     @objc private func toggleRealBrowserAction() {
         if browserDetached, let bw = detachedBrowserWindow {
+            if browserDetachedShaded {
+                setDetachedBrowserShaded(false)
+            }
             bw.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -5110,6 +7083,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     @objc private func focusBrowserUrlAction() {
         if browserDetached, let bw = detachedBrowserWindow, let bwv = detachedBrowserWebView {
+            if browserDetachedShaded {
+                setDetachedBrowserShaded(false)
+            }
             bw.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             bw.makeFirstResponder(bwv)
@@ -5123,6 +7099,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     @objc private func newBrowserTabAction() {
         if browserDetached, let bw = detachedBrowserWindow, let bwv = detachedBrowserWebView {
+            if browserDetachedShaded {
+                setDetachedBrowserShaded(false)
+            }
             bw.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             bw.makeFirstResponder(bwv)
@@ -5136,6 +7115,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     @objc private func pinBrowserTabAction() {
         if browserDetached, let bw = detachedBrowserWindow {
+            if browserDetachedShaded {
+                setDetachedBrowserShaded(false)
+            }
             bw.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             sendBrowserShortcutToCanvas("pin_tab")
@@ -5147,6 +7129,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     @objc private func openChromeImportAction() {
         if browserDetached, let bw = detachedBrowserWindow, let bwv = detachedBrowserWebView {
+            if browserDetachedShaded {
+                setDetachedBrowserShaded(false)
+            }
             bw.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             bw.makeFirstResponder(bwv)
@@ -5264,7 +7249,7 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
         let appKitScreenRect: NSRect
         if browserDetached {
-            appKitScreenRect = hostWin.frame
+            appKitScreenRect = (browserDetachedShaded ? detachedBrowserPreShadeFrame : nil) ?? hostWin.frame
         } else if let pr = domPaneRect,
                   let dx = (pr["left"] as? NSNumber)?.doubleValue ?? (pr["x"] as? NSNumber)?.doubleValue,
                   let dy = (pr["top"] as? NSNumber)?.doubleValue ?? (pr["y"] as? NSNumber)?.doubleValue,
@@ -6177,6 +8162,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             else if target == "calendar" { redockCalendar(reopenInMain: reopen) }
         case "focusDetached":
             if target == "browser", let bw = detachedBrowserWindow, browserDetached {
+                if browserDetachedShaded {
+                    setDetachedBrowserShaded(false)
+                }
                 bw.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             } else if target == "threads", let tw = detachedThreadsWindow, threadsDetached {
@@ -6186,6 +8174,9 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 cw.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+        case "setDetachedBrowserShaded":
+            let shaded = (body["shaded"] as? Bool) ?? !browserDetachedShaded
+            setDetachedBrowserShaded(shaded)
         case "setAlwaysOnTop":
             let pinned = (body["pinned"] as? Bool) ?? false
             setDetachedAlwaysOnTop(target: target, pinned: pinned)
@@ -6350,17 +8341,78 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         case "newTab":
             let rawUrl = (body["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let focusAddr = (body["focusAddressBar"] as? Bool) ?? rawUrl.isEmpty
+            let reqProfileId = (body["profileId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let dark = body["dark"] as? Bool {
                 rb.prefersDarkNewTab = dark
             }
             rb.createTab(
                 initialURL: rawUrl.isEmpty ? nil : rawUrl,
                 makeActive: true,
+                profileId: (reqProfileId?.isEmpty == false) ? reqProfileId : nil,
                 focusWebView: !focusAddr
             )
             if focusAddr {
                 focusOmniboxFromNative(clear: rawUrl.isEmpty)
             }
+        case "listBrowserProfiles":
+            pushJSResult("mindboardBrowserProfilesResult", payload: [
+                "ok": true,
+                "profiles": rb.profileStore.listPayloads(),
+                "active_profile_id": rb.activeProfileId,
+                "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+            ])
+        case "createBrowserProfile":
+            let name = (body["name"] as? String) ?? ""
+            let color = body["color"] as? String
+            let created = rb.profileStore.createProfile(name: name, color: color)
+            if (body["openTab"] as? Bool) == true {
+                let rawUrl = (body["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                rb.createTab(
+                    initialURL: rawUrl.isEmpty ? nil : rawUrl,
+                    makeActive: true,
+                    profileId: created.id,
+                    focusWebView: !rawUrl.isEmpty
+                )
+            } else {
+                rb.emitState(immediate: true)
+            }
+            pushJSResult("mindboardBrowserProfilesResult", payload: [
+                "ok": true,
+                "created_id": created.id,
+                "profiles": rb.profileStore.listPayloads(),
+                "active_profile_id": rb.activeProfileId,
+                "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+            ])
+        case "renameBrowserProfile":
+            let pid = (body["profileId"] as? String) ?? ""
+            let name = body["name"] as? String
+            let color = body["color"] as? String
+            _ = rb.profileStore.renameProfile(id: pid, name: name, color: color)
+            rb.emitState(immediate: true)
+            pushJSResult("mindboardBrowserProfilesResult", payload: [
+                "ok": true,
+                "profiles": rb.profileStore.listPayloads(),
+                "active_profile_id": rb.activeProfileId,
+                "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+            ])
+        case "deleteBrowserProfile":
+            let pid = (body["profileId"] as? String) ?? ""
+            rb.closeTabsForProfile(profileId: pid)
+            rb.profileStore.deleteProfile(id: pid) { [weak self] _ in
+                guard let self = self else { return }
+                rb.emitState(immediate: true)
+                self.pushJSResult("mindboardBrowserProfilesResult", payload: [
+                    "ok": true,
+                    "deleted_id": pid,
+                    "profiles": rb.profileStore.listPayloads(),
+                    "active_profile_id": rb.activeProfileId,
+                    "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+                ])
+            }
+        case "reopenTabInProfile":
+            let tid = (body["tabId"] as? String) ?? ""
+            let pid = (body["profileId"] as? String) ?? "default"
+            rb.reopenTabInProfile(tabId: tid, profileId: pid)
         case "focusOmnibox":
             let clear = (body["clear"] as? Bool) ?? false
             focusOmniboxFromNative(clear: clear)
@@ -6369,52 +8421,84 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 hostWin.makeFirstResponder(targetWV)
             }
         case "listChromeProfiles":
-            let profiles = ChromeSessionImporter.listProfiles()
-            let savedSync = UserDefaults.standard.dictionary(forKey: "MindboardChromeLastSyncV1") ?? [:]
-            pushJSResult("mindboardChromeProfilesResult", payload: [
-                "ok": true,
-                "profiles": profiles,
-                "last_sync": savedSync,
-            ])
+            let requestedContainerId = ((body["targetProfileId"] as? String) ?? rb.activeProfileId).trimmingCharacters(in: .whitespacesAndNewlines)
+            let container = rb.profileStore.profile(forId: requestedContainerId)
+            let containerProfiles = rb.profileStore.listPayloads()
+            let activeProfId = rb.activeProfileId
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let profiles = ChromeSessionImporter.listProfiles()
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.pushJSResult("mindboardChromeProfilesResult", payload: [
+                        "ok": true,
+                        "profiles": profiles,
+                        "last_sync": container.lastSync,
+                        "target_profile_id": container.id,
+                        "container_profiles": containerProfiles,
+                        "active_profile_id": activeProfId,
+                        "supports_isolated_profiles": BrowserProfileStore.supportsIsolatedProfiles,
+                    ])
+                }
+            }
         case "autoSyncChromeCookies":
-            let lastSync = UserDefaults.standard.dictionary(forKey: "MindboardChromeLastSyncV1") ?? [:]
-            let hasPriorOptIn = ((lastSync["synced_at"] as? Double) ?? 0) > 0 || !((lastSync["browser_id"] as? String) ?? "").isEmpty
+            let requestedContainerId = ((body["targetProfileId"] as? String) ?? rb.activeProfileId).trimmingCharacters(in: .whitespacesAndNewlines)
+            let container = rb.profileStore.profile(forId: requestedContainerId)
+            let lastSync = container.lastSync
+            let hasPriorOptIn = !((lastSync["browser_id"] as? String) ?? "").isEmpty || !((lastSync["synced_at"] as? String) ?? "").isEmpty
             guard hasPriorOptIn else {
                 // Respect user privacy & EDR trust: never access Chrome Safe Storage Keychain automatically before explicit user opt-in!
-                pushJSResult("mindboardChromeImportResult", payload: ["ok": false, "silent": true, "skipped_reason": "opt_in_required"])
+                pushJSResult("mindboardChromeImportResult", payload: [
+                    "ok": false,
+                    "silent": true,
+                    "skipped_reason": "opt_in_required",
+                    "target_profile_id": container.id,
+                ])
                 return
             }
             let browserId = (body["browserId"] as? String) ?? "auto"
             let profileDir = (body["profileDir"] as? String) ?? ""
             let domains = body["domains"] as? [String]
             let force = (body["force"] as? Bool) ?? false
-            let profiles = ChromeSessionImporter.listProfiles()
-            guard !profiles.isEmpty else {
-                pushJSResult("mindboardChromeImportResult", payload: ["ok": false, "silent": true, "skipped_reason": "no_profiles"])
+            var targetBrowser = (lastSync["browser_id"] as? String) ?? ""
+            var targetProfile = (lastSync["profile_dir"] as? String) ?? ""
+            if targetBrowser.isEmpty || (browserId != "auto" && !browserId.isEmpty && browserId == targetBrowser && !profileDir.isEmpty) {
+                targetBrowser = browserId
+                targetProfile = profileDir
+            }
+            guard !targetBrowser.isEmpty && targetBrowser != "auto" else {
+                pushJSResult("mindboardChromeImportResult", payload: [
+                    "ok": false,
+                    "silent": true,
+                    "skipped_reason": "opt_in_required",
+                    "target_profile_id": container.id,
+                ])
                 return
             }
-            var targetBrowser = browserId
-            var targetProfile = profileDir
-            if targetBrowser.isEmpty || targetBrowser == "auto" {
-                targetBrowser = (lastSync["browser_id"] as? String) ?? (profiles[0]["browser_id"] as? String) ?? "chrome"
-                targetProfile = (lastSync["profile_dir"] as? String) ?? (profiles[0]["profile_dir"] as? String) ?? "Default"
-            }
             let latestMtime = ChromeSessionImporter.cookiesMtime(browserId: targetBrowser, profileDir: targetProfile)
-            let lastMtime = UserDefaults.standard.double(forKey: "MindboardChromeLastCookieMtimeV1")
-            let sameProfile = (lastSync["browser_id"] as? String) == targetBrowser && (lastSync["profile_dir"] as? String) == targetProfile
-            if !force && sameProfile && lastMtime > 0 && latestMtime > 0 && abs(latestMtime - lastMtime) < 2.0 {
-                // Already synced with the latest Chrome cookie DB — no need to reload tabs!
+            let lastMtime = container.lastCookieMtime
+            if !force && lastMtime > 0 && latestMtime > 0 && abs(latestMtime - lastMtime) < 2.0 {
                 var cached = lastSync
                 cached["ok"] = true
                 cached["up_to_date"] = true
                 cached["silent"] = true
+                cached["target_profile_id"] = container.id
+                cached["container_profiles"] = rb.profileStore.listPayloads()
                 pushJSResult("mindboardChromeImportResult", payload: cached)
                 return
             }
-            ChromeSessionImporter.importCookies(browserId: targetBrowser, profileDir: targetProfile, domains: domains) { [weak self] res in
+            let targetStore = rb.profileStore.dataStore(forProfileId: container.id)
+            ChromeSessionImporter.importCookies(
+                browserId: targetBrowser,
+                profileDir: targetProfile,
+                domains: domains,
+                targetStore: targetStore,
+                targetProfileId: container.id,
+                clearBeforeImport: false
+            ) { [weak self] res in
                 guard let self = self else { return }
                 var out = res
                 out["silent"] = true
+                out["target_profile_id"] = container.id
                 if (res["ok"] as? Bool) == true {
                     let syncMeta: [String: Any] = [
                         "browser_id": res["browser_id"] ?? targetBrowser,
@@ -6422,15 +8506,18 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                         "profile_dir": res["profile_dir"] ?? targetProfile,
                         "profile_name": res["profile_name"] ?? targetProfile,
                         "email": res["email"] ?? "",
+                        "emails": res["emails"] ?? [],
+                        "gmail_slots": res["gmail_slots"] ?? 0,
+                        "x_multi_account": res["x_multi_account"] ?? false,
                         "imported": res["imported"] ?? 0,
                         "domains": res["domains"] ?? 0,
+                        "cookies_mtime": res["cookies_mtime"] ?? latestMtime,
                         "synced_at": ISO8601DateFormatter().string(from: Date()),
                     ]
-                    UserDefaults.standard.set(syncMeta, forKey: "MindboardChromeLastSyncV1")
-                    if let mt = res["cookies_mtime"] as? Double, mt > 0 {
-                        UserDefaults.standard.set(mt, forKey: "MindboardChromeLastCookieMtimeV1")
-                    }
-                    rb.reloadExternalTabs()
+                    let mt = (res["cookies_mtime"] as? Double) ?? latestMtime
+                    rb.profileStore.recordSync(profileId: container.id, syncMeta: syncMeta, cookiesMtime: mt)
+                    out["container_profiles"] = rb.profileStore.listPayloads()
+                    rb.emitState(immediate: true)
                 }
                 self.pushJSResult("mindboardChromeImportResult", payload: out)
             }
@@ -6439,45 +8526,109 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             let profileDir = (body["profileDir"] as? String) ?? ""
             let domains = body["domains"] as? [String]
             let reloadActive = (body["reloadActive"] as? Bool) ?? true
-            ChromeSessionImporter.importCookies(browserId: browserId, profileDir: profileDir, domains: domains) { [weak self] res in
+            let createName = ((body["createContainerName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let createColor = body["createContainerColor"] as? String
+            let openNewTabInContainer = (body["openTab"] as? Bool) ?? !createName.isEmpty
+            let container: BrowserProfileContainer
+            let isBrandNewContainer: Bool
+            if !createName.isEmpty {
+                container = rb.profileStore.createProfile(name: createName, color: createColor)
+                isBrandNewContainer = true
+            } else {
+                let reqPid = ((body["targetProfileId"] as? String) ?? rb.activeProfileId).trimmingCharacters(in: .whitespacesAndNewlines)
+                container = rb.profileStore.profile(forId: reqPid)
+                isBrandNewContainer = false
+            }
+            let prevBrowser = (container.lastSync["browser_id"] as? String) ?? ""
+            let prevProfile = (container.lastSync["profile_dir"] as? String) ?? ""
+            let switchingSource = !prevBrowser.isEmpty && (prevBrowser != browserId || (!profileDir.isEmpty && prevProfile != profileDir))
+            let explicitClear = body["clearBeforeImport"] as? Bool
+            let shouldClear = explicitClear ?? switchingSource
+            let targetStore = rb.profileStore.dataStore(forProfileId: container.id)
+            ChromeSessionImporter.importCookies(
+                browserId: browserId,
+                profileDir: profileDir,
+                domains: domains,
+                targetStore: targetStore,
+                targetProfileId: container.id,
+                clearBeforeImport: shouldClear
+            ) { [weak self] res in
                 guard let self = self else { return }
+                var out = res
+                out["target_profile_id"] = container.id
+                out["target_profile_name"] = container.name
+                out["created_container"] = isBrandNewContainer
                 if (res["ok"] as? Bool) == true {
+                    let mt = (res["cookies_mtime"] as? Double) ?? 0
                     let syncMeta: [String: Any] = [
                         "browser_id": res["browser_id"] ?? browserId,
                         "browser": res["browser"] ?? "Google Chrome",
                         "profile_dir": res["profile_dir"] ?? profileDir,
                         "profile_name": res["profile_name"] ?? profileDir,
                         "email": res["email"] ?? "",
+                        "emails": res["emails"] ?? [],
+                        "gmail_slots": res["gmail_slots"] ?? 0,
+                        "x_multi_account": res["x_multi_account"] ?? false,
                         "imported": res["imported"] ?? 0,
                         "domains": res["domains"] ?? 0,
+                        "cookies_mtime": mt,
                         "synced_at": ISO8601DateFormatter().string(from: Date()),
                     ]
-                    UserDefaults.standard.set(syncMeta, forKey: "MindboardChromeLastSyncV1")
-                    if let mt = res["cookies_mtime"] as? Double, mt > 0 {
-                        UserDefaults.standard.set(mt, forKey: "MindboardChromeLastCookieMtimeV1")
+                    rb.profileStore.recordSync(profileId: container.id, syncMeta: syncMeta, cookiesMtime: mt)
+                    out["container_profiles"] = rb.profileStore.listPayloads()
+                    if openNewTabInContainer {
+                        rb.createTab(initialURL: nil, makeActive: true, profileId: container.id, focusWebView: false)
+                    } else if reloadActive {
+                        rb.reloadExternalTabs(profileId: container.id)
                     }
-                    if reloadActive {
-                        rb.reloadExternalTabs()
-                    }
+                    rb.emitState(immediate: true)
                 }
-                self.pushJSResult("mindboardChromeImportResult", payload: res)
+                self.pushJSResult("mindboardChromeImportResult", payload: out)
             }
         case "clearBrowserSessions":
-            ChromeSessionImporter.clearAllSessions { [weak self] res in
-                guard let self = self else { return }
-                UserDefaults.standard.removeObject(forKey: "MindboardChromeLastSyncV1")
-                UserDefaults.standard.removeObject(forKey: "MindboardChromeLastCookieMtimeV1")
-                rb.reloadExternalTabs()
-                self.pushJSResult("mindboardChromeClearResult", payload: res)
+            let rawPid = ((body["targetProfileId"] as? String) ?? rb.activeProfileId).trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawPid == "all" {
+                let allProfs = rb.profileStore.allProfiles()
+                let group = DispatchGroup()
+                for p in allProfs {
+                    group.enter()
+                    ChromeSessionImporter.clearAllSessions(targetStore: rb.profileStore.dataStore(forProfileId: p.id)) { _ in
+                        group.leave()
+                    }
+                }
+                group.notify(queue: .main) { [weak self] in
+                    guard let self = self else { return }
+                    rb.profileStore.clearSyncMeta(profileId: "all")
+                    rb.reloadExternalTabs(profileId: "all")
+                    rb.emitState(immediate: true)
+                    self.pushJSResult("mindboardChromeClearResult", payload: [
+                        "ok": true,
+                        "target_profile_id": "all",
+                        "container_profiles": rb.profileStore.listPayloads(),
+                    ])
+                }
+            } else {
+                let container = rb.profileStore.profile(forId: rawPid)
+                ChromeSessionImporter.clearAllSessions(targetStore: rb.profileStore.dataStore(forProfileId: container.id)) { [weak self] res in
+                    guard let self = self else { return }
+                    rb.profileStore.clearSyncMeta(profileId: container.id)
+                    rb.reloadExternalTabs(profileId: container.id)
+                    rb.emitState(immediate: true)
+                    var out = res
+                    out["target_profile_id"] = container.id
+                    out["target_profile_name"] = container.name
+                    out["container_profiles"] = rb.profileStore.listPayloads()
+                    self.pushJSResult("mindboardChromeClearResult", payload: out)
+                }
             }
         case "getBrowserPlugins":
-            pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
         case "setAdBlockEnabled":
             let en = (body["enabled"] as? Bool) ?? true
             let rel = (body["reload"] as? Bool) ?? true
             rb.extensions.adblockEnabled = en
             rb.applyExtensionsToAllTabs(reloadActive: rel)
-            pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
         case "togglePauseDomain":
             let dom = ((body["domain"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let rel = (body["reload"] as? Bool) ?? true
@@ -6491,17 +8642,17 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 rb.extensions.pausedDomains = list
                 rb.extensions.compileRules(reloadActiveAfter: rel) { [weak self] in
                     guard let self = self else { return }
-                    self.pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+                    self.pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
                 }
             } else {
-                pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+                pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
             }
         case "setYouTubeSkipperEnabled":
             let en = (body["enabled"] as? Bool) ?? true
             let rel = (body["reload"] as? Bool) ?? true
             rb.extensions.youtubeSkipperEnabled = en
             rb.applyExtensionsToAllTabs(reloadActive: rel)
-            pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
         case "toggleCustomPlugin":
             let pid = ((body["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let en = (body["enabled"] as? Bool) ?? true
@@ -6510,14 +8661,53 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 rb.extensions.setPluginEnabled(id: pid, enabled: en)
                 rb.applyExtensionsToAllTabs(reloadActive: rel)
             }
-            pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
         case "reloadAdBlockRules":
             rb.extensions.compileRules(reloadActiveAfter: true, forceRecompile: true) { [weak self] in
                 guard let self = self else { return }
-                self.pushJSResult("mindboardBrowserPluginsResult", payload: rb.extensions.statusPayload())
+                self.pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
             }
         case "openPluginsFolder":
             rb.extensions.openPluginsFolder()
+        case "toggleWebExtensionPopup":
+            let extId = ((body["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extId.isEmpty {
+                var rectMap: [String: Double]? = nil
+                if let r = body["rect"] as? [String: Any],
+                   let x = (r["x"] as? NSNumber)?.doubleValue,
+                   let y = (r["y"] as? NSNumber)?.doubleValue,
+                   let w = (r["width"] as? NSNumber)?.doubleValue,
+                   let h = (r["height"] as? NSNumber)?.doubleValue {
+                    rectMap = ["x": x, "y": y, "width": w, "height": h]
+                }
+                rb.toggleWebExtensionPopup(id: extId, domRect: rectMap)
+            }
+        case "setWebExtensionEnabled":
+            let extId = ((body["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let en = (body["enabled"] as? Bool) ?? true
+            if !extId.isEmpty {
+                rb.setWebExtensionEnabled(id: extId, enabled: en)
+            }
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
+        case "openWebExtensionOptions":
+            let extId = ((body["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extId.isEmpty {
+                rb.openWebExtensionOptions(id: extId)
+            }
+        case "refreshWebExtensions":
+            rb.refreshWebExtensions()
+            pushJSResult("mindboardBrowserPluginsResult", payload: rb.pluginsStatusPayload())
+        case "importWebExtension":
+            rb.importWebExtension(hostWindow: hostWin) { [weak self] res in
+                guard let self = self else { return }
+                var payload = rb.pluginsStatusPayload()
+                if let err = res["error"] as? String {
+                    payload["webext_import_error"] = err
+                } else if let name = res["name"] as? String {
+                    payload["webext_import_ok"] = name
+                }
+                self.pushJSResult("mindboardBrowserPluginsResult", payload: payload)
+            }
         case "getDownloads":
             downloadManager.pushFullState()
         case "revealDownload":
@@ -6540,6 +8730,8 @@ final class MindboardDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
         case "closeTab":
             rb.closeTab(id: (body["tabId"] as? String) ?? rb.activeTabId)
+        case "resetTabs":
+            rb.resetAllTabs()
         case "back":
             rb.goBack()
         case "forward":

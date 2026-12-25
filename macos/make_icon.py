@@ -318,29 +318,95 @@ ICON_SVG_DARK = ICON_SVG_DARK_MONO
 ICON_SVG_LIGHT = ICON_SVG_LIGHT_MONO
 ICON_SVG = ICON_SVG_LIGHT_MONO
 
+# Borderless pure-black monochrome template mark for macOS NSStatusBar (isTemplate = true).
+# Exact Mac App Icon vertical proportion (scale_y / scale_x = 13.65 / 9.0 = 1.5167),
+# optically sized inside 420x380 -> 21x19 pt (@1x 21x19, @2x 42x38, @3x 63x57) with no blur
+# so the outer rim channel and layered inner flame stay razor sharp at menu bar scale.
+_STATUS_BAR_PT_W = 21
+_STATUS_BAR_PT_H = 19
+_STATUS_BAR_MASTER_W = _STATUS_BAR_PT_W * 20  # 420 px supersampled master
+_STATUS_BAR_MASTER_H = _STATUS_BAR_PT_H * 20  # 380 px supersampled master
+
+ICON_SVG_STATUS_BAR = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_STATUS_BAR_MASTER_W} {_STATUS_BAR_MASTER_H}" width="{_STATUS_BAR_MASTER_W}" height="{_STATUS_BAR_MASTER_H}" fill="none">
+  <defs>
+    <mask id="sm-sb-slit" maskUnits="userSpaceOnUse" x="0" y="0" width="92" height="60">
+      <rect width="92" height="60" fill="#FFFFFF"/>
+      <path d="{_SLIT_D}" fill="#000000"/>
+    </mask>
+  </defs>
+  <g transform="translate(-16.12 -13.34) scale(4.72066 7.15982)">
+    <path d="{_BODY_D}" fill-rule="evenodd" fill="#000000"/>
+    <path d="{_F1_D}" fill="#000000"/>
+    <g mask="url(#sm-sb-slit)">
+      <path d="{_F2_D}" fill="#000000" opacity="0.6"/>
+      <path d="{_F3_D}" fill="#000000" opacity="0.32"/>
+    </g>
+  </g>
+</svg>
+"""
+
 SWIFT_RENDERER = r"""
 import AppKit
 import WebKit
 
-let args = CommandLine.arguments
-guard args.count >= 3 else { exit(2) }
-let svgPath = args[1]
-let outPath = args[2]
-let svg = try String(contentsOfFile: svgPath, encoding: .utf8)
+struct RenderJob {
+    let svgPath: String
+    let outPath: String
+    let width: Int
+    let height: Int
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+var jobs: [RenderJob] = []
+if args.count == 2 {
+    jobs.append(RenderJob(svgPath: args[0], outPath: args[1], width: 1024, height: 1024))
+} else if args.count >= 4 && args.count % 4 == 0 {
+    var i = 0
+    while i < args.count {
+        guard let w = Int(args[i + 2]), let h = Int(args[i + 3]), w > 0, h > 0 else { exit(2) }
+        jobs.append(RenderJob(svgPath: args[i], outPath: args[i + 1], width: w, height: h))
+        i += 4
+    }
+} else {
+    fputs("Usage: render.swift <svg> <out> [<w> <h> ...]\n", stderr)
+    exit(2)
+}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 
-let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1024, height: 1024))
-wv.setValue(false, forKey: "drawsBackground")
+final class BatchSnapDelegate: NSObject, WKNavigationDelegate {
+    let jobs: [RenderJob]
+    var index = 0
+    let wv: WKWebView
 
-final class SnapDelegate: NSObject, WKNavigationDelegate {
-    let outPath: String
-    init(_ outPath: String) { self.outPath = outPath }
+    init(_ jobs: [RenderJob]) {
+        self.jobs = jobs
+        self.wv = WKWebView(frame: NSRect(x: 0, y: 0, width: jobs[0].width, height: jobs[0].height))
+        super.init()
+        self.wv.setValue(false, forKey: "drawsBackground")
+        self.wv.navigationDelegate = self
+    }
+
+    func startNext() {
+        guard index < jobs.count else {
+            exit(0)
+        }
+        let job = jobs[index]
+        guard let svg = try? String(contentsOfFile: job.svgPath, encoding: .utf8) else {
+            fputs("Failed to read SVG: \(job.svgPath)\n", stderr)
+            exit(1)
+        }
+        wv.frame = NSRect(x: 0, y: 0, width: job.width, height: job.height)
+        let html = "<!doctype html><html><body style=\"margin:0;padding:0;background:transparent;overflow:hidden;\">\(svg)</body></html>"
+        wv.loadHTMLString(html, baseURL: nil)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let job = jobs[index]
         let cfg = WKSnapshotConfiguration()
-        cfg.rect = NSRect(x: 0, y: 0, width: 1024, height: 1024)
-        cfg.snapshotWidth = 1024
+        cfg.rect = NSRect(x: 0, y: 0, width: job.width, height: job.height)
+        cfg.snapshotWidth = NSNumber(value: job.width)
         webView.takeSnapshot(with: cfg) { img, err in
             guard let img = img,
                   let tiff = img.tiffRepresentation,
@@ -350,20 +416,19 @@ final class SnapDelegate: NSObject, WKNavigationDelegate {
                 exit(1)
             }
             do {
-                try data.write(to: URL(fileURLWithPath: self.outPath))
-                exit(0)
+                try data.write(to: URL(fileURLWithPath: job.outPath))
             } catch {
                 fputs("Failed to write PNG: \(error)\n", stderr)
                 exit(1)
             }
+            self.index += 1
+            self.startNext()
         }
     }
 }
 
-let delegate = SnapDelegate(outPath)
-wv.navigationDelegate = delegate
-let html = "<!doctype html><html><body style=\"margin:0;padding:0;background:transparent;overflow:hidden;\">\(svg)</body></html>"
-wv.loadHTMLString(html, baseURL: nil)
+let delegate = BatchSnapDelegate(jobs)
+delegate.startNext()
 app.run()
 """
 
@@ -381,15 +446,31 @@ _MAC_SIZES = [
 ]
 
 
-def render_master_png(out_png: Path, svg_text: str = ICON_SVG_LIGHT) -> None:
-    """Render a 1024x1024 (2x Retina supersampled) transparent PNG via native macOS WKWebView."""
+def render_svg_batch(jobs: list[tuple[str, Path, int, int]]) -> None:
+    """Render one or more (svg_text, out_png, width, height) jobs in a single native WKWebView pass."""
+    if not jobs:
+        return
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        svg_file = tmp_dir / "icon.svg"
         swift_file = tmp_dir / "render.swift"
-        svg_file.write_text(svg_text, encoding="utf-8")
         swift_file.write_text(SWIFT_RENDERER, encoding="utf-8")
-        subprocess.run(["swift", str(swift_file), str(svg_file), str(out_png)], check=True)
+        cmd = ["swift", str(swift_file)]
+        for idx, (svg_text, out_png, width, height) in enumerate(jobs):
+            svg_file = tmp_dir / f"icon_{idx}.svg"
+            svg_file.write_text(svg_text, encoding="utf-8")
+            out_png.parent.mkdir(parents=True, exist_ok=True)
+            cmd.extend([str(svg_file), str(out_png), str(width), str(height)])
+        subprocess.run(cmd, check=True)
+
+
+def render_master_png(
+    out_png: Path,
+    svg_text: str = ICON_SVG_LIGHT,
+    width: int = 1024,
+    height: int = 1024,
+) -> None:
+    """Render a supersampled transparent PNG via native macOS WKWebView."""
+    render_svg_batch([(svg_text, out_png, width, height)])
 
 
 def _build_icns_from_master(master_png: Path, out_icns: Path) -> None:
@@ -409,8 +490,22 @@ def _build_icns_from_master(master_png: Path, out_icns: Path) -> None:
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out_icns)], check=True)
 
 
+def _write_status_bar_templates(master_statusbar: Path, resources_dir: Path) -> None:
+    """Emit @1x, @2x, and @3x monochrome template PNGs for NSStatusBar."""
+    for scale, suffix in ((1, ""), (2, "@2x"), (3, "@3x")):
+        w = _STATUS_BAR_PT_W * scale
+        h = _STATUS_BAR_PT_H * scale
+        out = resources_dir / f"StatusBarIconTemplate{suffix}.png"
+        subprocess.run(
+            ["sips", "-z", str(h), str(w), str(master_statusbar), "--out", str(out)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
 def build_adaptive_assets(resources_dir: Path, out_icns: Path | None = None) -> None:
-    """Compile adaptive macOS Light + Dark AppIcon (Assets.car + AppIcon.icns) into resources_dir."""
+    """Compile adaptive macOS Light + Dark AppIcon (Assets.car + AppIcon.icns) and StatusBarIconTemplate into resources_dir."""
     resources_dir.mkdir(parents=True, exist_ok=True)
     icns_target = out_icns or (resources_dir / "AppIcon.icns")
 
@@ -418,8 +513,13 @@ def build_adaptive_assets(resources_dir: Path, out_icns: Path | None = None) -> 
         tmp_dir = Path(tmp)
         master_light = tmp_dir / "master_light.png"
         master_dark = tmp_dir / "master_dark.png"
-        render_master_png(master_light, ICON_SVG_LIGHT)
-        render_master_png(master_dark, ICON_SVG_DARK)
+        master_statusbar = tmp_dir / "master_statusbar.png"
+        render_svg_batch([
+            (ICON_SVG_LIGHT, master_light, 1024, 1024),
+            (ICON_SVG_DARK, master_dark, 1024, 1024),
+            (ICON_SVG_STATUS_BAR, master_statusbar, _STATUS_BAR_MASTER_W, _STATUS_BAR_MASTER_H),
+        ])
+        _write_status_bar_templates(master_statusbar, resources_dir)
         # Bundle 512x512 runtime Dock icons so SpareMonitor.app can also flip live on in-app Light/Dark toggle
         subprocess.run(
             ["sips", "-z", "512", "512", str(master_light), "--out", str(resources_dir / "AppIconLight.png")],
@@ -524,8 +624,13 @@ if __name__ == "__main__":
             "light-fire": ICON_SVG_LIGHT_FIRE,
             "crimson": ICON_SVG_CRIMSON_MONO,
             "flame": ICON_SVG_FLAME_MONO,
+            "status-bar": ICON_SVG_STATUS_BAR,
+            "menubar": ICON_SVG_STATUS_BAR,
         }
-        render_master_png(target, svg_map.get(mode, ICON_SVG_LIGHT_MONO))
+        if mode in ("status-bar", "menubar"):
+            render_master_png(target, ICON_SVG_STATUS_BAR, _STATUS_BAR_MASTER_W, _STATUS_BAR_MASTER_H)
+        else:
+            render_master_png(target, svg_map.get(mode, ICON_SVG_LIGHT_MONO))
     elif target.is_dir():
         build_adaptive_assets(target)
     else:

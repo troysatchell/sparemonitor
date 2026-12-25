@@ -74,3 +74,36 @@ def test_update_check_rejects_untrusted_release_url_and_handles_offline():
     assert offline["ok"] is True
     assert offline["update_available"] is False
     assert offline.get("offline") is True
+
+
+def test_update_check_passes_anonymous_id_only_when_opted_in(tmp_path):
+    from mindboard.prefs import BugReportStore, PreferencesStore, sanitize_bug_payload_for_remote
+
+    seen_urls: list[str] = []
+
+    def _capture(req, timeout=3.0):
+        seen_urls.append(req.full_url)
+        return _FakeResp({"tag_name": "v1.0.2", "html_url": "https://github.com/troysatchell/sparemonitor/releases/tag/v1.0.2"})
+
+    pstore = PreferencesStore(tmp_path / "prefs.json")
+    cid1 = pstore.get_anonymous_client_id()
+    cid2 = pstore.get_anonymous_client_id()
+    assert cid1 and cid1 == cid2
+
+    with patch("mindboard.server.urllib.request.urlopen", side_effect=_capture):
+        srv.check_for_app_update(force=True, client_id=cid1)
+    assert f"id={cid1}" in seen_urls[-1]
+    assert "v=" in seen_urls[-1]
+
+    pstore.update({"anonymous_update_ping": False})
+    assert pstore.get_anonymous_client_id() == ""
+    with patch("mindboard.server.urllib.request.urlopen", side_effect=_capture):
+        srv.check_for_app_update(force=True, client_id="")
+    assert "id=" not in seen_urls[-1]
+
+    bstore = BugReportStore(tmp_path / "bugs.json")
+    rep = bstore.add_report(description="Add split screen toggle", kind="idea", area="ui", contact="@user")
+    assert rep["kind"] == "idea"
+    remote = sanitize_bug_payload_for_remote(rep)
+    assert remote["kind"] == "idea"
+    assert remote["source"] == "app"

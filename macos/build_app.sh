@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="1.0.2"
-BUILD_NUMBER="12"
+APP_VERSION="1.0.3"
+BUILD_NUMBER="13"
 BUILD_DIR="${ROOT}/build/SpareMonitor.app"
 DMG_PATH="${ROOT}/build/SpareMonitor-${APP_VERSION}.dmg"
 LEGACY_APP="/Applications/Mindboard.app"

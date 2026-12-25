@@ -592,6 +592,9 @@ def test_stress_adversarial_csrf_and_parallel_mcp_dispatch() -> None:
         "sparemonitor_browser_pin": {"title": "Home"},
         "sparemonitor_browser_await_human": {"reason": "Check", "gate": "custom", "timeout_seconds": 10},
         "sparemonitor_finder_reveal": {"path": "README.md"},
+        "sparemonitor_automation_propose": {"title": "Test draft", "body": "Body text", "target": "@demo"},
+        "sparemonitor_automation_status": {"automation_id": "auto-demo", "status": "ok", "summary": "Ready"},
+        "sparemonitor_automation_list": {"status": "pending"},
     }
     assert set(sample_args.keys()) == {t["name"] for t in TOOLS}
 
@@ -610,6 +613,7 @@ def test_stress_adversarial_csrf_and_parallel_mcp_dispatch() -> None:
     with ThreadPoolExecutor(max_workers=8) as pool:
         totals = [f.result(timeout=10.0) for f in [pool.submit(run_round, r) for r in range(10)]]
     elapsed_ms = (time.monotonic() - t0) * 1000.0
-    assert sum(totals) == 190
-    assert stub.count == 190
-    print(f"\n[STRESS MCP] 190 parallel JSON-RPC tool calls (19 tools × 10 rounds, 8 threads) = {elapsed_ms:.1f}ms")
+    expected_calls = len(sample_args) * 10
+    assert sum(totals) == expected_calls
+    assert stub.count == expected_calls
+    print(f"\n[STRESS MCP] {expected_calls} parallel JSON-RPC tool calls ({len(sample_args)} tools × 10 rounds, 8 threads) = {elapsed_ms:.1f}ms")

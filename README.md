@@ -43,7 +43,7 @@
 
 ## Why SpareMonitor?
 
-Modern AI coding workflows scatter context across stale Notion docs, 6 terminal tabs, hidden IDE artifacts, and stray Playwright/Chrome windows. **SpareMonitor** replaces that sprawl with a single **~54 MB native macOS app** that lives full-screen on Screen 2 — reading directly from your real Git repos and local AI transcripts with **zero cloud servers, zero accounts, and zero third-party Python dependencies**.
+Modern AI coding workflows scatter context across stale Notion docs, 6 terminal tabs, hidden IDE artifacts, and stray Playwright/Chrome windows. **SpareMonitor** replaces that sprawl with a single **3.5 MB native macOS installer (~54 MB active RAM)** that lives full-screen on Screen 2 (or a second macOS Space on a single MacBook) — reading directly from your real Git repos and local AI transcripts with **zero cloud servers, zero accounts, and zero third-party Python dependencies**.
 
 | Capability | Typical Stack (Notion + Chrome + Computer Use) | SpareMonitor |
 | :--- | :--- | :--- |
@@ -52,7 +52,7 @@ Modern AI coding workflows scatter context across stale Notion docs, 6 terminal 
 | **Agent Browser Automation** | Hijacks your real mouse or spawns stray headless Chrome | **Built-in `WKWebView` + 120Hz Sky-Cyan Co-Pilot cursor** — Screen 1 stays 100% yours |
 | **Speed per Form / Flow** | 1 screenshot + pixel guess per turn (15–30s) | **`<15ms` `@e1` semantic refs + 25-step `sparemonitor_browser_batch` (`<0.5s`)** |
 | **Cloudflare / 2FA / Paywalls** | Fails with `403` or stalls in chat ping-pong | **Frosted Yellow 1-tap Human Handoff** (`sparemonitor_browser_await_human`) auto-resumes mid-turn |
-| **Footprint & Dependencies** | Electron + Chrome (2–8 GB RAM) | **Native Swift + WebKit + Python stdlib (~54 MB, 0 pip deps)** |
+| **Footprint & Dependencies** | Electron + Chrome (2–8 GB RAM) | **Native Swift + WebKit + Python stdlib (3.5 MB .dmg, ~54 MB active RAM, 0 pip deps)** |
 
 ---
 

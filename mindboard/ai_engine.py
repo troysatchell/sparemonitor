@@ -1582,17 +1582,18 @@ def get_cached_turn_brief(
     return loading_stub
 
 
-OVERNIGHT_BRIEF_SYSTEM_PROMPT = """You are a founder's sharp chief-of-staff writing a 10-second "Where You Left Off" morning/resume card after they went to sleep or stepped away from their AI IDE.
+OVERNIGHT_BRIEF_SYSTEM_PROMPT = """You are a founder's sharp chief-of-staff writing a 10-second "Where You Left Off" morning/overnight review card after they went to sleep or stepped away from their AI IDE.
 
 HARD RULES:
 1. Write at a 7th-grade plain-English reading level, zero jargon, zero pixel math, zero corporate fluff, and NEVER use em dashes (—).
-2. Tell them in 2 short sentences EXACTLY where they left off across their active chats and projects.
-3. Highlight the single clearest first move to pick up right now.
-4. SpareMonitor already has the built-in browser and dev environment: NEVER write "Open Chrome", "Restart the dev server", or "run dev_call.sh" in "first_move". State the actual product check or decision instead.
+2. Ground EVERY word strictly in the threads, decisions, and handoff notes provided below. NEVER invent projects, topics, or examples that are not in the input.
+3. Tell them in 2 short sentences EXACTLY where they left off across their recent chats and projects.
+4. Highlight the single clearest first move to pick up right now.
+5. SpareMonitor already has the built-in browser and dev environment: NEVER write "Open Chrome", "Restart the dev server", or "run dev_call.sh" in "first_move". State the actual product check or decision instead.
 
 Return ONLY valid JSON:
 {
-  "headline": "Short crisp greeting/status (max 42 chars, e.g. 'Pick up: 4 streetwear looks + preview')",
+  "headline": "Short crisp status grounded in the actual threads below (max 42 chars)",
   "where_you_left_off": "2 crisp plain-English sentences summing up what finished last and what is still in motion (max 240 chars).",
   "first_move": "1 concrete, effortless next product step or live check to start with right now (max 150 chars, NEVER Chrome or dev-server restart instructions)."
 }"""
@@ -1607,7 +1608,7 @@ def get_cached_overnight_brief(
     trigger_async: bool = True,
 ) -> dict[str, Any] | None:
     """Stale-while-revalidate 7th-grade 'Where You Left Off' morning/daily brief (<1ms non-blocking)."""
-    prefix = "overnight3:"
+    prefix = "overnight4:"
     key = f"{prefix}{hashlib.sha256(fingerprint.encode('utf-8')).hexdigest()[:14]}"
     cache = _load_cache()
     if key in cache:

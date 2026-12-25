@@ -185,6 +185,12 @@ function syncBriefFilterUI() {}
 function renderBriefRail() {}
 function openOvernightBrief() { return Promise.resolve(); }
 function postToNativeWindow() {}
+function getActiveLeftRailState() {
+  const open = Boolean(briefRail && briefRail.classList.contains('open'));
+  const mode = panelSide === 'left' ? 'dock-right' : 'dock-left';
+  const width = open ? Math.max(0, (cachedBriefRailW || 384) - 16) : 0;
+  return { open, isAuto: false, el: open ? briefRail : null, mode, width, edgeOffset: 16 };
+}
 const detachChannel = null;
 
 """ + popup_block + r"""
@@ -343,7 +349,7 @@ console.log('ALL_CORRIDOR_READY_TESTS_PASSED');
             self.skipTest("node is required for JS behavior test")
 
         js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
-        c_start = js.find("  function getMiddleCorridorBounds(")
+        c_start = js.find("  function getActiveLeftRailState(")
         c_end = js.find("  function getSettingsLayoutPlan(", c_start)
         self.assertGreater(c_start, 0)
         self.assertGreater(c_end, c_start)
@@ -402,6 +408,7 @@ const webBrowserWin = {
   },
 };
 global.document = {
+  getElementById() { return null; },
   querySelector(sel) {
     if (sel === '.topbar') return { getBoundingClientRect() { return { bottom: 56, width: 720 }; } };
     return null;
